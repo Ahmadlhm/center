@@ -8,6 +8,8 @@ export type IssuedCredentials = {
   token: string | null;
 };
 
+export const minimumPasswordLength = (platform: boolean) => platform ? 12 : 8;
+
 export function TemporaryCredentials({
   info,
   close,
@@ -43,16 +45,19 @@ export function TemporaryCredentials({
 
 export function ChangePassword({
   forced = false,
+  platform = false,
   done,
   logout,
 }: {
   forced?: boolean;
+  platform?: boolean;
   done?: () => Promise<void>;
   logout?: () => Promise<void>;
 }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
+  const minimum = minimumPasswordLength(platform);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const element = event.currentTarget;
@@ -84,7 +89,7 @@ export function ChangePassword({
   const panel = (
     <section className="card panel password-panel">
       <h2>{forced ? "غيّر كلمة المرور المؤقتة" : "تغيير كلمة المرور"}</h2>
-      {forced && <p>اختر كلمة مرور جديدة لمتابعة الدخول.</p>}
+      <p>اختر كلمة مرور جديدة من {minimum} خانات على الأقل.</p>
       {error && <ErrorBox>{error}</ErrorBox>}
       {notice && (
         <p className="notice" role="status">
@@ -106,7 +111,7 @@ export function ChangePassword({
             type="password"
             name="password"
             autoComplete="new-password"
-            minLength={12}
+            minLength={minimum}
             maxLength={128}
             dir="ltr"
             required

@@ -65,6 +65,9 @@ try {
   await page.getByRole("link", { name: "بوابة مدير المنصة" }).click();
   await page.getByRole("button", { name: "إدارة المنصة", exact: true }).click();
   await page.getByRole("button", { name: "إضافة مركز", exact: true }).click();
+  await call(context.request, "POST", auth + "/password/change", {
+    currentPassword: "Demo-Platform-2026!", password: "abcdefgh",
+  }, 400);
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("اسم المركز", { exact: true }).fill(name);
   await dialog.getByLabel("اسم مدير المركز", { exact: true }).fill(manager.name);
@@ -115,15 +118,25 @@ try {
   await credentials.getByRole("button", { name: "إغلاق" }).click();
 
   const managerPassword = "Center-Director-" + suffix + "!";
-  const teacherPassword = "Center-Teacher-" + suffix + "!";
+  const teacherPassword = "abcdefgh";
   await firstLogin(director, result.credentials, ["admin"], id, managerPassword);
-  await firstLogin(
-    teacher,
-    teacherCredentials,
-    ["teacher"],
-    id,
-    teacherPassword,
-  );
+  const teacherUi = await browser.newContext({ baseURL: origin, viewport: { width: 390, height: 844 } });
+  await call(teacherUi.request, "POST", auth + "/login", {
+    email, password: teacherCredentials.temporaryPassword, portal: "center", center: id,
+  });
+  await call(teacherUi.request, "POST", auth + "/password/change", {
+    currentPassword: teacherCredentials.temporaryPassword, password: teacherPassword.slice(0, 7),
+  }, 400);
+  const change = await teacherUi.newPage();
+  await change.goto("/c/" + id);
+  assert.equal(await change.getByLabel("كلمة المرور الجديدة", { exact: true }).getAttribute("minlength"), "8");
+  await change.getByLabel("كلمة المرور المؤقتة", { exact: true }).fill(teacherCredentials.temporaryPassword);
+  await change.getByLabel("كلمة المرور الجديدة", { exact: true }).fill(teacherPassword);
+  await change.getByLabel("تأكيد كلمة المرور الجديدة", { exact: true }).fill(teacherPassword);
+  await change.getByRole("button", { name: "تحديث كلمة المرور" }).click();
+  await change.getByRole("heading", { name: "شُعَبي", exact: true }).waitFor();
+  await teacherUi.close();
+  await call(teacher, "POST", auth + "/login", { email, password: teacherPassword, portal: "center", center: id });
   const create = auth + "/centers/";
   const payload = { name, timeZone: "Asia/Amman", director: manager };
   await call(director, "PUT", create + randomUUID(), payload, 403);

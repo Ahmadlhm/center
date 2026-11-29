@@ -86,7 +86,7 @@ public static class Passwords
                 Rules.Require(!active.Platform || !store.RequireMfa || active.MustChangePassword ||
                     session!.Authenticator == PlatformAuthenticator.Verified, "أكمل التحقق عبر التطبيق قبل تغيير كلمة المرور.", 403);
                 Rules.Require(!Identity.CheckPassword(active, input.Password), "اختر كلمة مرور جديدة تختلف عن الحالية.");
-                data.Accounts.Upsert(x => x.Id == active.Id, active with { Password = Identity.Password(input.Password), MustChangePassword = false, TemporaryUntil = null });
+                data.Accounts.Upsert(x => x.Id == active.Id, active with { Password = Identity.Password(input.Password, active.Platform), MustChangePassword = false, TemporaryUntil = null });
                 Revoke(data, active.Id);
                 var duration = session!.Authenticator == PlatformAuthenticator.Pending ? 10 : 720;
                 data.Sessions.Add(session with { Hash = Identity.Hash(next), Expires = DateTimeOffset.UtcNow.AddMinutes(duration) });
@@ -125,7 +125,7 @@ public static class Passwords
                 Rules.Require((input.Portal is null || Identity.MatchesPortal(account, input.Portal)) &&
                     (input.Center is null || data.Memberships.Any(m => m.Account == account.Id && m.Center == input.Center && m.Active)),
                     "رابط الاستعادة غير صالح لهذا الحساب.");
-                data.Accounts.Upsert(x => x.Id == account.Id, account with { Password = Identity.Password(input.Password), MustChangePassword = false, TemporaryUntil = null });
+                data.Accounts.Upsert(x => x.Id == account.Id, account with { Password = Identity.Password(input.Password, account.Platform), MustChangePassword = false, TemporaryUntil = null });
                 Revoke(data, account.Id);
                 return true;
             });

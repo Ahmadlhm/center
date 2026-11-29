@@ -8,7 +8,7 @@ const main = "e751f402-dbd9-449f-9d01-40b525f06c29";
 const teacherId = "79ba9bb4-6618-49b5-ae9e-bdc87e2eda0c";
 const api = (center, resource) => "/api/centers/" + center + resource;
 const unique = randomUUID().slice(0, 8);
-const password = "Testing-Local-2026!";
+const password = "abcdefgh";
 const newContext = () =>
   request.newContext({ baseURL: origin, extraHTTPHeaders: { Origin: origin } });
 const admin = await newContext();
