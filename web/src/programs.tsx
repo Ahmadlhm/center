@@ -577,7 +577,7 @@ export function CourseDetail({ c, id }: { c: Context; id: string }) {
                 <td dir="ltr">
                   {clock(m.from)} – {clock(m.to)}
                 </td>
-                {recitation && <td>{(c.catalog.tajweedTypes.find(x => x.key === m.kind) ?? c.catalog.tajweedTypes.find(x => x.key === "tajweed-practical"))?.name ?? m.kind}</td>}
+                {recitation && <td>{m.typeSnapshot?.name ?? (c.catalog.tajweedTypes.find(x => x.key === m.kind) ?? c.catalog.tajweedTypes.find(x => x.key === "tajweed-practical"))?.name ?? m.kind}</td>}
                 <td>
                   <Badge value={m.state} />
                 </td>

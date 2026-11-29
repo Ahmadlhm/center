@@ -21,13 +21,17 @@ public static class Education
         (meeting.Group is Guid id && people.Groups.Any(g => g.Id == id && actor.CanSee(people, g))) ||
         (actor.Manager && meeting.Roster.Any(id => people.Enrollments.Any(e => e.Student == id && e.Active(meeting.Date) &&
             people.GroupAt(e.Group, meeting.Date) is { } group && people.InScope(group.Unit, actor.Units))));
-    public static MeetingType[] Types(EducationData data, Course? course, PlatformCatalog catalog) =>
-        course?.Type == "recitation" ? catalog.TajweedTypes : Catalog.Settings(data, catalog).Types;
+    public static MeetingType[] Types(EducationData data, Course? course, PlatformCatalog platform)
+    {
+        var catalog = Catalog.ForCenter(data, platform);
+        return course?.Type == "recitation" ? catalog.TajweedTypes : Catalog.Settings(data, catalog).Types;
+    }
 
     public static bool IsRecitation(EducationData data, Meeting meeting) =>
         data.Courses.Any(x => x.Type == "recitation" && x.Id == meeting.Course);
 
-    private static string TajweedKind(string kind, PlatformCatalog catalog) => catalog.TajweedTypes.Any(x => x.Key == kind) ? kind : "tajweed-practical";
+    internal static string TajweedKind(string kind, MeetingType[] types) =>
+        types.Any(x => x.Key == kind) ? kind : types.FirstOrDefault(x => x.Key == "tajweed-practical")?.Key ?? types.First().Key;
 
     public static void Map(WebApplication app)
     {
@@ -41,7 +45,7 @@ public static class Education
             var people = await peopleTask;
             var data = await dataTask;
             var today = Rules.Today(info.TimeZone);
-            var catalog = await Catalog.Read(store);
+            var catalog = Catalog.ForCenter(data, await Catalog.Read(store));
             var courses = data.Courses.Where(x => CanSeeCourse(actor, people, x)).Select(x => actor.Admin || x.Teachers.Contains(actor.Id)
                 ? x : x with { Students = x.Students.Where(id => People.CanSeeStudent(actor, people, id, today)).ToArray() }).ToArray();
             return new
@@ -59,7 +63,7 @@ public static class Education
         {
             await Identity.Context(store, http, center, configuration: true);
             var data = await store.Read<EducationData>(Module.Education, center);
-            var catalog = await Catalog.Read(store);
+            var catalog = Catalog.ForCenter(data, await Catalog.Read(store));
             return new { settings = Catalog.Settings(data, catalog), data.Competitions };
         });
         g.MapGet("/students/{id:guid}", async (Guid center, Guid id, State store, HttpContext http) =>
@@ -137,7 +141,7 @@ public static class Education
                     (course is null || course.Teachers.Contains(id))), "اختر المعلّمين المعتمدين لهذا اللقاء.");
                 var roster = group is not null ? people.Enrollments.Where(x => x.Group == group.Id && x.Active(input.Date)).Select(x => x.Student).Distinct().ToArray()
                     : CourseStudents(course!, people, input.Date).ToArray();
-                var meeting = Build(input.Group, input.Course, input.Date, input.From, input.To, input.Kind, input.AttendanceBy, input.LessonBy,
+                var meeting = Build(input.Group, input.Course, input.Date, input.From, input.To, type, input.AttendanceBy, input.LessonBy,
                     practiceBy, teachers, roster, group?.Unit, people.At(input.Date).Version);
                 if (input.Replaces is Guid previous)
                 {
@@ -185,13 +189,16 @@ public static class Education
             Rules.Require(VisibleMeeting(actor, people, meeting), "اللقاء خارج صلاحيتك.", 403);
             meeting = Filter(actor, people, meeting, Rules.Today(info.TimeZone));
             var course = data.Courses.Find(c => c.Id == meeting.Course);
+            var types = Types(data, course, catalog);
+            if (meeting.TypeSnapshot is { } snapshot)
+                types = types.Where(t => t.Key != snapshot.Key).Append(snapshot).ToArray();
             if (course?.Type == "recitation") meeting = meeting with
             {
-                Kind = TajweedKind(meeting.Kind, catalog),
+                Kind = meeting.TypeSnapshot?.Key ?? TajweedKind(meeting.Kind, types),
                 Marks = meeting.Marks.Select(x => x with { Readings = [], Practice = null }).ToArray()
             };
             return new { meeting, students = people.Students.Where(x => meeting.Roster.Contains(x.Id)).Select(x => new { x.Id, x.Name, x.Number }),
-                types = Types(data, course, catalog), attendanceWindow = Work.ClassAttendanceWindow(actor, info, meeting) };
+                types, attendanceWindow = Work.ClassAttendanceWindow(actor, info, meeting) };
         });
         g.MapPut("/meetings/{id:guid}", async (Guid center, Guid id, SaveMeeting input, State store, HttpContext http) =>
         {
@@ -210,7 +217,8 @@ public static class Education
                 var mayMark = actor.Admin || old.AttendanceBy == actor.Id;
                 var mayTeach = actor.Admin || old.LessonBy == actor.Id;
                 var recitation = IsRecitation(data, old);
-                var type = Rules.Found(Types(data, data.Courses.Find(c => c.Id == old.Course), catalog).FirstOrDefault(x => x.Key == (recitation ? TajweedKind(old.Kind, catalog) : old.Kind)));
+                var types = Types(data, data.Courses.Find(c => c.Id == old.Course), catalog);
+                var type = old.TypeSnapshot ?? Rules.Found(types.FirstOrDefault(x => x.Key == (recitation ? TajweedKind(old.Kind, types) : old.Kind)));
                 var mayPractice = type.Practice && (actor.Admin || old.PracticeBy == actor.Id);
                 Rules.Require(!recitation || input.Marks.All(x => x.Practice is null && x.Readings.Length == 0), "لقاءات التجويد ترصد الحضور والدرس النظري أو العملي.");
                 Rules.Require(input.Marks.Select(x => x.Student).Distinct().Count() == input.Marks.Length && input.Marks.All(x => old.Roster.Contains(x.Student)), "كشف الطلاب غير صالح.");
@@ -260,27 +268,42 @@ public static class Education
             foreach (var type in input.Types) { Rules.Required(type.Key, 40); Rules.Required(type.Name, 60); }
             return await store.Change<EducationData, MeetingSettings>(Module.Education, center, data =>
             {
-                var previous = Catalog.Settings(data, catalog).Types;
-                Rules.Require(data.Meetings.All(m => IsRecitation(data, m) || input.Types.Contains(previous.First(x => x.Key == m.Kind))) &&
+                var previous = Catalog.Settings(data, Catalog.ForCenter(data, catalog)).Types;
+                Rules.Require(data.Meetings.All(m => IsRecitation(data, m) || input.Types.Any(t => t.Key == m.Kind)) &&
                     data.Courses.All(c => c.Level is null || input.Levels.Contains(c.Level)), "الأنواع والمستويات المستخدمة في السجلات تبقى معتمدة. أضف نوعًا أو مستوى جديدًا.");
+                if (data.Catalog is { } settings)
+                {
+                    Rules.Require(settings.Levels.Any(level => input.Levels.Contains(level.Key)) &&
+                        input.Levels.All(key => settings.Levels.Any(level => level.Key == key)), "اختر مستويات من كتالوج المركز.");
+                    data.Catalog = settings with
+                    {
+                        Version = settings.Version + 1,
+                        Levels = settings.Levels.Select(level => level with { Active = input.Levels.Contains(level.Key) }).ToArray(),
+                        GroupTypes = input.Types
+                    };
+                }
+                else
+                    Rules.Require(data.Meetings.All(m => IsRecitation(data, m) ||
+                        input.Types.Contains(previous.First(x => x.Key == m.Kind))), "أضف نوعًا جديدًا للاحتفاظ بتعريف اللقاءات السابقة.");
                 data.Settings = input;
                 data.Audit.Log(actor, "education.settings", center);
                 return input;
             });
         });
+        Catalog.MapCenter(g);
         Courses.Map(g);
         Notifications.Map(g);
     }
     public static Meeting ForGroup(Group group, DateOnly day, PeopleData people, EducationData data, PlatformCatalog catalog)
     {
         var roster = people.Enrollments.Where(x => x.Group == group.Id && x.Active(day)).Select(x => x.Student).Distinct().ToArray();
-        var type = Catalog.Settings(data, catalog).Types.First();
-        return Build(group.Id, null, day, group.From, group.To, type.Key, group.Teacher, group.Teacher, group.Teacher,
+        var type = Catalog.Settings(data, Catalog.ForCenter(data, catalog)).Types.First();
+        return Build(group.Id, null, day, group.From, group.To, type, group.Teacher, group.Teacher, group.Teacher,
             [group.Teacher], roster, group.Unit, people.At(day).Version);
     }
-    private static Meeting Build(Guid? group, Guid? course, DateOnly date, TimeOnly from, TimeOnly to, string kind, Guid attendance, Guid lesson, Guid practice, Guid[] teachers, Guid[] roster, Guid? unit, Guid rule) =>
-        new(Guid.NewGuid(), group, course, date, from, to, kind, "open", attendance, lesson, practice, teachers, roster, "",
-            roster.Select(x => new Mark(x, null, null, [], null)).ToArray(), 1, unit, RuleVersion: rule);
+    private static Meeting Build(Guid? group, Guid? course, DateOnly date, TimeOnly from, TimeOnly to, MeetingType type, Guid attendance, Guid lesson, Guid practice, Guid[] teachers, Guid[] roster, Guid? unit, Guid rule) =>
+        new(Guid.NewGuid(), group, course, date, from, to, type.Key, "open", attendance, lesson, practice, teachers, roster, "",
+            roster.Select(x => new Mark(x, null, null, [], null)).ToArray(), 1, unit, RuleVersion: rule, TypeSnapshot: type);
     public record Dated(DateOnly Date);
     public record NewMeeting(Guid? Group, Guid? Course, DateOnly Date, TimeOnly From, TimeOnly To, string Kind, Guid AttendanceBy, Guid LessonBy, Guid PracticeBy, Guid? Replaces);
     public record Schedule(int Version, bool Cancel, DateOnly Date, TimeOnly From, TimeOnly To, Guid Teacher, string Reason);

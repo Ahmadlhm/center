@@ -655,12 +655,11 @@ function Platform({
               />
             </Field>
           </section>
-          {current && catalog && (
+          {current && (
             <CenterConfiguration
               key={current.id}
               center={{ ...current, roles: [], units: [] }}
               user={user}
-              catalog={catalog}
               reload={reload}
               tab={configurationTab}
               onTab={setConfigurationTab}
@@ -812,21 +811,19 @@ function Workspace({
   const canConfigure = center.roles.includes("center-config");
   const operational = isManager || isTeacher;
   const configPage = canConfigure && (hash.startsWith("configuration") || !hash || (!operational && hash !== "password"));
-  const [catalog, setCatalog] = useState<Catalog>();
   const refresh = useCallback(async () => {
     const [people, education, work, staff, catalog] = await Promise.all([
       api<People>(endpoint + "/people"),
       api<Education>(endpoint + "/education"),
       api<Work>(endpoint + "/work"),
       api<Staff[]>(endpoint + "/identity/staff"),
-      api<Catalog>("/api/auth/catalog"),
+      api<Catalog>(endpoint + "/education/catalog"),
     ]);
     setData({ id: center.id, people, education, work, staff, catalog });
     setError("");
   }, [endpoint, center.id]);
   useEffect(() => {
-    if (configPage) void api<Catalog>("/api/auth/catalog").then(setCatalog).catch(e => setError(message(e)));
-    else if (operational) void refresh().catch((e) => setError(message(e)));
+    if (!configPage && operational) void refresh().catch((e) => setError(message(e)));
   }, [refresh, configPage, operational]);
   useEffect(() => {
     if (!toast) return;
@@ -904,7 +901,7 @@ function Workspace({
   }
   if (configPage || (!operational && route === "password")) {
     const tabs = [{ key: "settings", name: "الإعدادات", icon: LayoutDashboard }, { key: "staff", name: "الحسابات", icon: Users }, { key: "structure", name: "الهيكل", icon: FolderTree }];
-    const currentTab = ["settings", "structure", "staff", "groups", "duties", "contests"].includes(id) ? id : "settings";
+    const currentTab = ["settings", "structure", "staff", "groups", "duties", "contests", "catalog"].includes(id) ? id : "settings";
     return <main className="standalone local-configuration">
       <header className="page-head"><div><p>مدير منصة المركز</p><h1>{center.name}</h1></div><div className="actions">
         {operational && <a className="btn outline" href={isManager ? "#home" : "#groups"}>العمل اليومي</a>}
@@ -913,8 +910,8 @@ function Workspace({
         <Button kind="outline" onClick={() => void logout()}>تسجيل الخروج</Button>
       </div></header>
       {error && <ErrorBox>{error}</ErrorBox>}
-      {route === "password" ? <ChangePassword /> : catalog && <CenterConfiguration center={center} user={user} reload={reloadUser}
-        catalog={catalog} tab={currentTab} onTab={tab => go("configuration/" + tab)} />}
+      {route === "password" ? <ChangePassword /> : <CenterConfiguration center={center} user={user} reload={reloadUser}
+        tab={currentTab} onTab={tab => go("configuration/" + tab)} />}
       <nav className="teacher-mobile-nav" aria-label="إدارة المركز">{tabs.map(({key, name, icon: Icon}) =>
         <a key={key} href={"#configuration/" + key} aria-current={configPage && currentTab === key ? "page" : undefined}>
           <span><Icon size={20} /></span>{name}</a>)}</nav>

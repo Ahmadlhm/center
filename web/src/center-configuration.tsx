@@ -11,34 +11,34 @@ import {
   type Staff,
 } from "./model";
 import type { Catalog } from "./quran";
-import { Setup, StaffPage } from "./settings";
+import { CatalogEditor } from "./catalog-editor";
+import { Setup, StaffPage, UnitKindsDialog } from "./settings";
 import { Contests } from "./programs";
 import { Groups } from "./learning";
 import { StaffDuty } from "./staff-duty";
-import { Empty, ErrorBox, Tabs, Toast } from "./ui";
+import { Button, CardHead, Empty, ErrorBox, Tabs, Toast } from "./ui";
 
 export function CenterConfiguration({
   center,
   user,
-  catalog,
   reload,
   tab,
   onTab,
 }: {
   center: Center;
   user: Session;
-  catalog: Catalog;
   reload: () => Promise<void>;
   tab: string;
   onTab: (tab: string) => void;
 }) {
   const [data, setData] =
-    useState<Pick<Context, "people" | "education" | "staff">>();
+    useState<Pick<Context, "people" | "education" | "staff" | "catalog">>();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [editUnitKinds, setEditUnitKinds] = useState(false);
   const endpoint = base(center);
   const refresh = useCallback(async () => {
-    const [people, teaching, staff] = await Promise.all([
+    const [people, teaching, staff, catalog] = await Promise.all([
       api<Omit<People, "students" | "enrollments">>(
         endpoint + "/people/configuration",
       ),
@@ -46,6 +46,7 @@ export function CenterConfiguration({
         endpoint + "/education/configuration",
       ),
       api<Staff[]>(endpoint + "/identity/staff/configuration"),
+      api<Catalog>(endpoint + "/education/catalog?configuration=true"),
     ]);
     setData({
       people: { ...people, students: [], enrollments: [] },
@@ -58,6 +59,7 @@ export function CenterConfiguration({
         followUps: [],
       },
       staff,
+      catalog,
     });
     setError("");
   }, [endpoint]);
@@ -79,7 +81,6 @@ export function CenterConfiguration({
     ...data,
     center: { ...center, roles: ["admin"], units: [] },
     user,
-    catalog,
     work: { tasks: [], checkIns: [] },
     refresh,
     notify: setNotice,
@@ -91,6 +92,7 @@ export function CenterConfiguration({
         onChange={onTab}
         items={[
           { value: "settings", name: "الهيكل والموقع" },
+          { value: "catalog", name: "كتالوج المركز" },
           { value: "groups", name: "الشعب" },
           { value: "staff", name: "الحسابات والصلاحيات" },
           { value: "duties", name: "إعدادات دوام الموظفين" },
@@ -99,6 +101,32 @@ export function CenterConfiguration({
       />
       {error && <ErrorBox>{error}</ErrorBox>}
       {(tab === "settings" || tab === "structure") && <Setup key={tab} c={c} reloadUser={reload} initialTab={user.platform || tab === "structure" ? "structure" : "profile"} />}
+      {tab === "catalog" && (
+        <CatalogEditor catalog={data.catalog} centerId={center.id} unitTypes={
+          <section className="card">
+            <CardHead title="تسميات وحدات المركز">
+              <Button onClick={() => setEditUnitKinds(true)}>تعديل التسميات</Button>
+            </CardHead>
+            <div className="info-strip">
+              {(c.people.unitKinds ?? c.catalog.unitKinds).map((kind) => <span key={kind}>{kind}</span>)}
+            </div>
+          </section>
+        } saved={(catalog) => {
+          setData({
+            ...data,
+            catalog,
+            education: {
+              ...data.education,
+              settings: {
+                levels: catalog.levels.filter((level) => level.active).map((level) => level.key),
+                types: catalog.groupTypes,
+              },
+            },
+          });
+        }} />
+      )}
+      {editUnitKinds && <UnitKindsDialog c={c} close={() => setEditUnitKinds(false)}
+        saved={(unitKinds) => setData((current) => current && { ...current, people: { ...current.people, unitKinds } })} />}
       {tab === "groups" && <Groups c={c} configuration />}
       {tab === "staff" && <StaffPage c={c} />}
       {tab === "duties" && <StaffDuty c={c} configuration />}

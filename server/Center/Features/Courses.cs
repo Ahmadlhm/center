@@ -28,12 +28,13 @@ public static class Courses
         {
             var (actor, _) = await Identity.Context(store, http, center);
             var people = await store.Read<PeopleData>(Module.People, center);
-            var catalog = await Catalog.Read(store);
+            var platform = await Catalog.Read(store);
             var staff = await Identity.Staff(store, center);
             Rules.Require(input.Type is "private" or "central" or "recitation" && input.Status is "active" or "closed", "اختر نوع الدورة وحالتها.");
             Rules.Require(input.Groups.All(x => people.Groups.Any(y => y.Id == x)) && input.Students.All(x => people.Students.Any(y => y.Id == x)), "راجع شعب الدورة وطلابها.");
             return await store.Change<EducationData, Course>(Module.Education, center, data =>
             {
+                var catalog = Catalog.ForCenter(data, platform);
                 var existing = data.Courses.Find(x => x.Id == id);
                 var commission = data.Commissions.Find(x => x.Id == input.Commission);
                 var owner = existing?.Owner ?? (actor.Admin ? input.Teachers.FirstOrDefault() : actor.Id);
@@ -67,7 +68,8 @@ public static class Courses
                 var teachers = actor.Admin ? requested : existing?.Teachers ?? [];
                 var course = new Course(id, Rules.Required(input.Name), input.Type, input.Type == "recitation" ? input.Level : null,
                     owner, teachers, groupIds, input.Students.Distinct().ToArray(), input.Status, commission?.Id, input.Criterion,
-                    input.Type == "recitation" ? (existing?.Level == input.Level ? existing?.Curriculum : null) ?? Catalog.Curriculum(catalog, input.Level) : null);
+                    input.Type == "recitation" ? existing is not null && existing.Level == input.Level
+                        ? Catalog.Curriculum(catalog, existing) : Catalog.Curriculum(catalog, input.Level) : null);
                 if (existing != null && existing.Level != course.Level)
                     Rules.Require(!data.Grades.Any(x => x.Course == id) && !data.MemorizationChoices.Any(x => x.Course == id),
                         "أنشئ دورة جديدة عند تغيير مقرر دورة فيها نتائج أو أجزاء مختارة.");
@@ -123,9 +125,10 @@ public static class Courses
         g.MapGet("/courses/{id:guid}", async (Guid center, Guid id, State store, HttpContext http) =>
         {
             var (actor, info) = await Identity.Context(store, http, center);
-            var catalog = await Catalog.Read(store);
+            var platform = await Catalog.Read(store);
             var people = await store.Read<PeopleData>(Module.People, center);
             var data = await store.Read<EducationData>(Module.Education, center);
+            var catalog = Catalog.ForCenter(data, platform);
             var course = Rules.Found(data.Courses.Find(x => x.Id == id));
             Rules.Require(Education.CanSeeCourse(actor, people, course), "الدورة خارج صلاحيتك.", 403);
             var today = Rules.Today(info.TimeZone);
@@ -135,7 +138,7 @@ public static class Courses
             return new
             {
                 course = course with { Students = course.Students.Where(members.Contains).ToArray() },
-                curriculum = course.Curriculum ?? Catalog.Curriculum(catalog, course.Level),
+                curriculum = Catalog.Curriculum(catalog, course),
                 memorization = data.MemorizationChoices.Where(x => x.Course == id && members.Contains(x.Student)),
                 teacherRequest = actor.Admin || course.Owner == actor.Id ? data.CourseTeacherRequests.Find(x => x.Course == id) : null,
                 students = people.Students.Where(x => members.Contains(x.Id)).Select(x => new { x.Id, x.Name, x.Number }),
@@ -147,15 +150,17 @@ public static class Courses
         {
             var (actor, info) = await Identity.Context(store, http, center);
             var people = await store.Read<PeopleData>(Module.People, center);
-            var catalog = await Catalog.Read(store);
+            var platform = await Catalog.Read(store);
             return await store.Change<EducationData, CourseChoice>(Module.Education, center, data =>
             {
+                var catalog = Catalog.ForCenter(data, platform);
                 var course = Rules.Found(data.Courses.Find(x => x.Id == id));
                 Rules.Require(actor.Admin || (actor.Teacher && course.Teachers.Contains(actor.Id)), "هذا المقرر خارج صلاحيتك.", 403);
                 Rules.Require(Education.CourseStudents(course, people, Rules.Today(info.TimeZone)).Contains(student), "الطالب غير مسجّل في الدورة.");
-                var curriculum = Rules.Found(course.Curriculum ?? Catalog.Curriculum(catalog, course.Level));
+                var curriculum = Rules.Found(Catalog.Curriculum(catalog, course));
+                Rules.Require(curriculum.ChooseJuz > 0, "مقرر هذه الدورة محدد مسبقًا.");
                 var excluded = curriculum.ExcludedJuz.Concat(curriculum.RequiredJuz).ToHashSet();
-                Rules.Require(curriculum.ChooseJuz > 0 && input.Juz.Length == curriculum.ChooseJuz &&
+                Rules.Require(input.Juz.Length == curriculum.ChooseJuz &&
                     input.Juz.Distinct().Count() == input.Juz.Length && input.Juz.All(j => !excluded.Contains(j) && catalog.Juz.Any(x => x.Number == j)),
                     $"اختر {curriculum.ChooseJuz} أجزاء مختلفة من الأجزاء المسموحة.");
                 Rules.Require(actor.Admin || !data.Grades.Any(x => x.Course == id && x.Student == student && x.State == "passed"),
@@ -171,7 +176,7 @@ public static class Courses
         {
             var (actor, info) = await Identity.Context(store, http, center);
             var people = await store.Read<PeopleData>(Module.People, center);
-            var catalog = await Catalog.Read(store);
+            var platform = await Catalog.Read(store);
             var day = Rules.Today(info.TimeZone);
             return await store.Change<EducationData, Grade>(Module.Education, center, data =>
             {
@@ -180,7 +185,7 @@ public static class Courses
                 Rules.Require(Education.CourseStudents(course, people, day).Contains(student) ||
                     data.Meetings.Any(x => x.Course == id && x.Roster.Contains(student)), "الطالب غير مسجّل في الدورة.");
                 Rules.Require(input.State is "registered" or "completed" or "passed", "اختر حالة النتيجة.");
-                var curriculum = course.Curriculum ?? Catalog.Curriculum(catalog, course.Level);
+                var curriculum = Catalog.Curriculum(Catalog.ForCenter(data, platform), course);
                 if (input.State == "passed" && curriculum is { ChooseJuz: > 0 })
                     Rules.Require(data.MemorizationChoices.Any(x => x.Course == id && x.Student == student), "سجّل أجزاء مقرر الحفظ قبل اعتماد الاجتياز.");
                 if (input.State == "passed" && course.Criterion == "complete")

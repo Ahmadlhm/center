@@ -50,7 +50,7 @@ public record GroupHistory(Group Group, DateOnly Effective);
 public record Student(Guid Id, string Number, string Name, DateOnly? Birth, string Contact, VerseSpan[] Baseline, string? Estimated);
 public record Enrollment(Guid Student, Guid Group, DateOnly Start, DateOnly? End);
 public record Rule(DateOnly Effective, int GroupLimit, bool CountExcused, int CloseHours, int OpenMinutes, int LateMinutes,
-    double? Latitude, double? Longitude, int Radius, int Accuracy, Guid Version = default, bool AllowAttendanceReview = true);
+    double? Latitude, double? Longitude, int Radius, int Accuracy, Guid Version = default, bool AllowAttendanceReview = true, DateOnly? RetiredOn = null);
 public record Policy(string Text, DateOnly Effective);
 public sealed class PeopleData
 {
@@ -73,7 +73,7 @@ public record Reading(VerseSpan Span, string Kind, string Result);
 public record Mark(Guid Student, string? Status, string? Practice, Reading[] Readings, string? Note);
 public record Meeting(Guid Id, Guid? Group, Guid? Course, DateOnly Date, TimeOnly From, TimeOnly To, string Kind, string State,
     Guid AttendanceBy, Guid LessonBy, Guid PracticeBy, Guid[] Teachers, Guid[] Roster, string Lesson, Mark[] Marks, int Version, Guid? Unit,
-    Guid? LessonCourse = null, Guid? Replaces = null, Guid RuleVersion = default);
+    Guid? LessonCourse = null, Guid? Replaces = null, Guid RuleVersion = default, MeetingType? TypeSnapshot = null);
 public record Course(Guid Id, string Name, string Type, string? Level, Guid Owner, Guid[] Teachers, Guid[] Groups, Guid[] Students,
     string Status, Guid? Commission, string Criterion = "manual", CourseCurriculum? Curriculum = null);
 public record CourseTeacherRequest(Guid Id, Guid Course, Guid RequestedBy, Guid[] Teachers, DateTimeOffset SubmittedAt);
@@ -100,6 +100,7 @@ public sealed class EducationData
     public List<ContestEntry> Entries { get; init; } = [];
     public List<Audit> Audit { get; init; } = [];
     public MeetingSettings? Settings { get; set; }
+    public CatalogSettings? Catalog { get; set; }
 }
 public record StaffShift(Guid Employee, DateOnly Effective, DayOfWeek[] Days, TimeOnly From, TimeOnly To, bool Active);
 public record CheckIn(Guid Meeting, Guid Teacher, string State, DateTimeOffset At, string Source, string? Reason, double? Accuracy);

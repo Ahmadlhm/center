@@ -30,7 +30,9 @@ public static class Rules
         Require(!tz.IsInvalidTime(local), "هذا الوقت غير متاح في المنطقة الزمنية.");
         return new(local, tz.GetUtcOffset(local));
     }
-    public static Rule At(this PeopleData data, DateOnly date) => data.Rules.Where(x => x.Effective <= date).OrderBy(x => x.Effective).LastOrDefault() ?? Default;
+    public static Rule At(this PeopleData data, DateOnly date) => data.Rules
+        .Where(x => x.Effective <= date && (x.RetiredOn == null || date < x.RetiredOn))
+        .OrderBy(x => x.Effective).LastOrDefault() ?? Default;
     public static Group? GroupAt(this PeopleData data, Guid id, DateOnly date) =>
         data.GroupHistory.Where(x => x.Group.Id == id && x.Effective <= date).OrderBy(x => x.Effective).LastOrDefault()?.Group
         ?? (data.GroupHistory.Any(x => x.Group.Id == id) ? null : data.Groups.Find(x => x.Id == id));
