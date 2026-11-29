@@ -842,7 +842,10 @@ export function StaffPage({ c }: { c: Context }) {
         <Table headers={["الموظف", "الدور", "الوحدات المسندة", "الحالة", ""]}>
           {c.staff.map((s) => (
             <tr key={s.id}>
-              <td>{s.name}</td>
+              <td>
+                {s.name}
+                {s.email && <small className="staff-email"><bdi dir="ltr">{s.email}</bdi></small>}
+              </td>
               <td>{s.roles.map((x) => roleLabel([x])).join("، ")}</td>
               <td>
                 {s.units.map((x) => unitPath(c.people.units, x)).join("، ") ||
@@ -924,6 +927,11 @@ export function StaffPage({ c }: { c: Context }) {
               <Field label="اسم الحساب">
                 <input name="name" defaultValue={activeStaff.name} required />
               </Field>
+              {activeStaff.email && (
+                <Field label="البريد الإلكتروني لتسجيل الدخول">
+                  <input value={activeStaff.email} readOnly dir="ltr" />
+                </Field>
+              )}
               <label className="check-line">
                 <input
                   type="checkbox"

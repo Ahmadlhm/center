@@ -192,6 +192,7 @@ export type Task = {
 };
 export type Work = { checkIns: CheckIn[]; tasks: Task[] };
 export type Staff = {
+  email?: string;
   accountManageable?: boolean;
   id: Key;
   name: string;

@@ -298,6 +298,15 @@ try {
   await call(director, "DELETE", staffPath + "/" + session.id, undefined, 403);
   await call(director, "DELETE", "/api/centers/" + secondId + "/identity/staff/" + secondSession.id, undefined, 403);
   const teacherRow = workspace.getByRole("row", { name: new RegExp("معلّم اختبار " + suffix) });
+  await teacherRow.getByText(email, { exact: true }).waitFor();
+  await teacherRow.getByRole("button", { name: "تعديل", exact: true }).click();
+  const loginEmail = workspace.getByRole("dialog").getByLabel("البريد الإلكتروني لتسجيل الدخول");
+  assert.equal(await loginEmail.inputValue(), email);
+  assert.equal(await loginEmail.isEditable(), false);
+  await workspace.getByRole("dialog").getByRole("button", { name: "إلغاء", exact: true }).click();
+  const visibleStaff = await call(teacher, "GET", staffPath);
+  assert(visibleStaff.every(account => !("email" in account)));
+  await call(teacher, "GET", staffPath + "/configuration", undefined, 403);
   await teacherRow.getByRole("button", { name: "حذف الحساب", exact: true }).click();
   const deleteDialog = workspace.getByRole("dialog", { name: "حذف حساب معلّم اختبار " + suffix });
   await deleteDialog.getByRole("button", { name: "إلغاء", exact: true }).click();

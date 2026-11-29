@@ -306,7 +306,9 @@ public static class Identity
             var (actor, _) = await Context(store, context, center, configuration: true);
             var data = await store.Read<IdentityData>(Module.Identity, Guid.Empty);
             var shared = data.Memberships.Where(m => m.Center != center).Select(m => m.Account).ToHashSet();
+            var emails = data.Accounts.ToDictionary(a => a.Id, a => a.Email);
             return Staff(data, center, includeArchived: false).Select(s => new { s.Id, s.Name, s.Roles, s.Units, s.Active,
+                email = emails[s.Id],
                 accountManageable = actor.Platform || (!s.Roles.Contains("center-config") && !shared.Contains(s.Id)) });
         });
         c.MapPost("/staff/invite", async (Guid center, StaffInvite input, State store, HttpContext context) =>

@@ -120,6 +120,11 @@ select:disabled {
 .muted {
   color: #88978b;
 }
+.staff-email {
+  display: block;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 .danger {
   color: #ae4439 !important;
 }
