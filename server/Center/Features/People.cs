@@ -122,9 +122,11 @@ public static class People
         });
         g.MapGet("/students/next-number", async (Guid center, State store, HttpContext http) =>
         {
-            var (actor, _) = await Identity.Context(store, http, center);
-            actor.Admin();
+            var (actor, info) = await Identity.Context(store, http, center);
             var data = await store.Read<PeopleData>(Module.People, center);
+            var day = Rules.Today(info.TimeZone);
+            Rules.Require(actor.Admin || (actor.Teacher && data.Groups.Any(group => CanRegisterStudent(actor, data.GroupAt(group.Id, day), day))),
+                "معاينة الرقم متاحة لمن يمكنه إضافة طالب.", 403);
             return new { number = NextNumber(data).ToString(CultureInfo.InvariantCulture) };
         });
         g.MapPut("/students/{id:guid}", async (Guid center, Guid id, StudentInput input, State store, HttpContext http) =>
@@ -136,11 +138,40 @@ public static class People
             return await store.Change<PeopleData, Student>(Module.People, center, data =>
             {
                 var old = data.Students.Find(x => x.Id == id);
-                foreach (var span in input.Baseline ?? [])
-                    if (old == null || !old.Baseline.Contains(span)) catalog.Validate(span);
-                var student = new Student(id, old?.Number ?? AllocateNumber(data), Rules.Required(input.Name), input.Birth, input.Contact?.Trim() ?? "", input.Baseline ?? [], input.Estimated);
+                var student = SaveStudent(data, catalog, id, input, old);
                 data.Students.Upsert(x => x.Id == id, student);
                 data.Audit.Log(actor, "student.save", id);
+                return student;
+            });
+        });
+        g.MapPost("/students/{id:guid}/register", async (Guid center, Guid id, GroupStudentInput input, State store, HttpContext http) =>
+        {
+            var (actor, info) = await Identity.Context(store, http, center);
+            Rules.Require(actor.Admin || actor.Teacher, "إضافة طالب متاحة للمدير والمعلّم المكلّف بالشعبة.", 403);
+            Rules.Require(id != Guid.Empty && input.Student is not null, "أدخل بيانات الطالب.");
+            var details = input.Student!;
+            var name = Rules.Required(details.Name);
+            var day = Rules.Today(info.TimeZone);
+            Rules.Require(details.Birth is null || details.Birth <= day, "تاريخ الميلاد في المستقبل.");
+            var catalog = await Catalog.Read(store);
+            return await store.Change<PeopleData, Student>(Module.People, center, data =>
+            {
+                Rules.Require(CanRegisterStudent(actor, data.GroupAt(input.Group, day), day), "اختر شعبة نشطة مكلّفًا بها.", 403);
+                var previous = data.Students.Find(student => student.Id == id);
+                if (previous is not null)
+                {
+                    Rules.Require(data.Audit.Any(entry => entry.Action == "student.register" && entry.By == actor.Id &&
+                        entry.Target == id.ToString() && entry.Reason == input.Group.ToString()) &&
+                        data.Enrollments.Any(entry => entry.Student == id && entry.Group == input.Group && entry.Active(day)) &&
+                        previous.Name == name && previous.Birth == details.Birth && previous.Contact == (details.Contact?.Trim() ?? "") &&
+                        previous.Estimated == details.Estimated && previous.Baseline.SequenceEqual(details.Baseline ?? []),
+                        "هذا الطالب مسجّل بالفعل.", 409);
+                    return previous;
+                }
+                var student = SaveStudent(data, catalog, id, details);
+                data.Students.Add(student);
+                data.Enrollments.Add(new(student.Id, input.Group, day, null));
+                data.Audit.Log(actor, "student.register", id, input.Group.ToString());
                 return student;
             });
         });
@@ -319,7 +350,19 @@ public static class People
         return number.ToString(CultureInfo.InvariantCulture);
     }
 
+    private static bool CanRegisterStudent(Actor actor, Group? group, DateOnly day) =>
+        group is not null && group.Active(day) && (actor.Admin || (actor.Teacher && group.Teacher == actor.Id));
+
+    private static Student SaveStudent(PeopleData data, PlatformCatalog catalog, Guid id, StudentInput input, Student? existing = null)
+    {
+        foreach (var span in input.Baseline ?? [])
+            if (existing is null || !existing.Baseline.Contains(span)) catalog.Validate(span);
+        return new(id, existing?.Number ?? AllocateNumber(data), Rules.Required(input.Name), input.Birth,
+            input.Contact?.Trim() ?? "", input.Baseline ?? [], input.Estimated);
+    }
+
     public record StudentInput(string? Number, string Name, DateOnly? Birth, string? Contact, VerseSpan[]? Baseline, string? Estimated);
+    public record GroupStudentInput(Guid Group, StudentInput Student);
     public record EnrollInput(Guid? Group, Guid? CloseGroup, DateOnly Start);
     public record ImportCommit(Actor Actor, Guid Batch, StudentInput[] Rows);
 }

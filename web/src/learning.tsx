@@ -57,6 +57,7 @@ import {
   val,
 } from "./ui";
 import { Documents, MeetingForm, ScheduleForm } from "./records";
+import { canRegisterStudent, StudentForm } from "./students";
 export { MeetingDetail } from "./meeting";
 export const admin = (c: Context) => c.center.roles.includes("admin");
 export const editGroup = (c: Context, g: Group) =>
@@ -440,6 +441,7 @@ function GroupForm({
 export function GroupDetail({ c, id }: { c: Context; id: string }) {
   const [tab, setTab] = useState("students");
   const [edit, setEdit] = useState(false);
+  const [addStudent, setAddStudent] = useState(false);
   const [schedule, setSchedule] = useState<Meeting | null>(null);
   const [newMeeting, setNewMeeting] = useState(false);
   const [day, setDay] = useState(c.people.today);
@@ -473,6 +475,7 @@ export function GroupDetail({ c, id }: { c: Context; id: string }) {
         }
         crumb={<a href="#groups">{teacherView(c) ? "شُعَبي" : "الشعب"}</a>}
       >
+        {canRegisterStudent(c, group) && <Add onClick={() => setAddStudent(true)}>إضافة طالب</Add>}
         {c.user.platform && (
           <Button kind="outline" onClick={() => setEdit(true)}>
             تعديل الشعبة
@@ -661,6 +664,7 @@ export function GroupDetail({ c, id }: { c: Context; id: string }) {
         <Documents c={c} group={id} canUpload={editGroup(c, group)} />
       )}
       {edit && <GroupForm c={c} group={group} close={() => setEdit(false)} />}
+      {addStudent && <StudentForm c={c} preferredGroup={group.id} fromGroup close={() => setAddStudent(false)} />}
       {newMeeting && (
         <MeetingForm
           c={c}
