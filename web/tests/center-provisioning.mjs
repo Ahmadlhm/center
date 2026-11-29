@@ -115,13 +115,14 @@ try {
   await credentials.getByRole("button", { name: "إغلاق" }).click();
 
   const managerPassword = "Center-Director-" + suffix + "!";
+  const teacherPassword = "Center-Teacher-" + suffix + "!";
   await firstLogin(director, result.credentials, ["admin"], id, managerPassword);
   await firstLogin(
     teacher,
     teacherCredentials,
     ["teacher"],
     id,
-    "Center-Teacher-" + suffix + "!",
+    teacherPassword,
   );
   const create = auth + "/centers/";
   const payload = { name, timeZone: "Asia/Amman", director: manager };
@@ -150,6 +151,11 @@ try {
   assert.notEqual(session.id, secondSession.id);
   const local = "/api/centers/" + id;
   const settings = local + "/people/configuration";
+  const staffPath = local + "/identity/staff";
+  const teacherSession = await call(teacher, "GET", auth + "/me");
+  const teacherPath = staffPath + "/" + teacherSession.id;
+  await call(teacher, "DELETE", staffPath + "/" + session.id, undefined, 403);
+  await call(director, "DELETE", teacherPath, undefined, 403);
   await call(director, "GET", settings, undefined, 403);
   const assign = { roles: ["center-config", "admin"], units: [], active: true };
   await call(director, "PUT", local + "/identity/staff/" + session.id, assign, 403);
@@ -163,6 +169,27 @@ try {
   await workspace.getByRole("button", { name: "إضافة حساب", exact: true }).click();
   assert.equal(await workspace.getByRole("checkbox", { name: "مدير منصة المركز" }).count(), 0);
   await workspace.getByRole("button", { name: "إلغاء", exact: true }).click();
+  await call(director, "DELETE", staffPath + "/" + session.id, undefined, 403);
+  await call(director, "DELETE", "/api/centers/" + secondId + "/identity/staff/" + secondSession.id, undefined, 403);
+  const teacherRow = workspace.getByRole("row", { name: new RegExp("معلّم اختبار " + suffix) });
+  await teacherRow.getByRole("button", { name: "حذف الحساب", exact: true }).click();
+  const deleteDialog = workspace.getByRole("dialog", { name: "حذف حساب معلّم اختبار " + suffix });
+  await deleteDialog.getByRole("button", { name: "إلغاء", exact: true }).click();
+  await teacherRow.getByRole("button", { name: "حذف الحساب", exact: true }).click();
+  await deleteDialog.getByRole("button", { name: "حذف الحساب", exact: true }).click();
+  await teacherRow.waitFor({ state: "detached" });
+  await call(teacher, "GET", auth + "/me", undefined, 401);
+  await call(teacher, "POST", auth + "/login", { email, password: teacherPassword, portal: "center", center: id }, 401);
+  const deleted = (await call(director, "GET", staffPath)).find(account => account.id === teacherSession.id);
+  assert.equal(deleted.active, false);
+  assert.equal(deleted.name, "معلّم اختبار " + suffix);
+  await call(director, "PUT", teacherPath, { roles: ["teacher"], units: [], active: true }, 404);
+  const replacement = await call(director, "POST", staffPath + "/invite", {
+    name: "معلّم جديد " + suffix, email, roles: ["teacher"], units: [],
+  });
+  await call(director, "DELETE", teacherPath, undefined, 204);
+  await firstLogin(teacher, replacement, ["teacher"], id, "Replacement-" + suffix + "!");
+  assert.notEqual((await call(teacher, "GET", auth + "/me")).id, teacherSession.id);
   await workspace.getByRole("link", { name: "العمل اليومي" }).click();
   await workspace.getByRole("heading", { name: "الدوام الآن" }).waitFor();
   await localUi.close();
@@ -196,7 +223,7 @@ try {
     ),
     [],
   );
-  console.log("PASS: directory, independent same-email accounts, credential isolation, scoped configuration and deactivation.");
+  console.log("PASS: center provisioning, scoped account deletion, retained staff history and independent replacement accounts.");
 } finally {
   await Promise.all([director.dispose(), teacher.dispose(), browser.close()]);
 }

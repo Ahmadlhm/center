@@ -75,11 +75,15 @@ public static class Identity
     {
         Rules.Require(token.Length == 64, "سجّل الدخول أولًا.", 401);
         var data = await store.Read<IdentityData>(Module.Identity, Guid.Empty);
-        var session = data.Sessions.Find(x => x.Hash == Hash(token) && x.Expires > DateTimeOffset.UtcNow);
+        return (Current(data, token), data);
+    }
+    private static Account Current(IdentityData data, string token)
+    {
+        var session = SessionWithToken(data, token);
         var account = session is null ? null : data.Accounts.Find(x => x.Id == session.Account && x.Active);
         Rules.Require(account is not null, "انتهت الجلسة. سجّل الدخول من جديد.", 401);
         Rules.Require(account!.Platform || data.Memberships.Count(m => m.Account == account.Id) == 1, "يحتاج الحساب إلى عضوية مستقلة في المركز.", 403);
-        return (account!, data);
+        return account!;
     }
     public static async Task<(Actor Actor, CenterInfo Center)> Context(State store, HttpContext context, Guid center, bool configuration = false)
     {
@@ -91,6 +95,10 @@ public static class Identity
     private static async Task<CenterAccess> Resolve(State store, Lookup input)
     {
         var (account, data) = await Current(store, input.Token);
+        return Resolve(store, input, account, data);
+    }
+    private static CenterAccess Resolve(State store, Lookup input, Account account, IdentityData data)
+    {
         var membership = data.Memberships.Find(x => x.Account == account.Id && x.Center == input.Center && x.Active);
         var info = data.Centers.Find(x => x.Id == input.Center && x.Active);
         RequireReady(store, account, data, input.Token);
@@ -294,8 +302,9 @@ public static class Identity
         c.MapGet("/staff/configuration", async (Guid center, State store, HttpContext context) =>
         {
             var (actor, _) = await Context(store, context, center, configuration: true);
-            var shared = (await store.Read<IdentityData>(Module.Identity, Guid.Empty)).Memberships.Where(m => m.Center != center).Select(m => m.Account).ToHashSet();
-            return (await Staff(store, center)).Select(s => new { s.Id, s.Name, s.Roles, s.Units, s.Active,
+            var data = await store.Read<IdentityData>(Module.Identity, Guid.Empty);
+            var shared = data.Memberships.Where(m => m.Center != center).Select(m => m.Account).ToHashSet();
+            return Staff(data, center, includeArchived: false).Select(s => new { s.Id, s.Name, s.Roles, s.Units, s.Active,
                 accountManageable = actor.Platform || (!s.Roles.Contains("center-config") && !shared.Contains(s.Id)) });
         });
         c.MapPost("/staff/invite", async (Guid center, StaffInvite input, State store, HttpContext context) =>
@@ -351,7 +360,7 @@ public static class Identity
             Rules.Require(input.Units.All(id => people.Units.Any(u => u.Id == id && u.Active)), "اختر وحدات المركز الصحيحة.");
             return await store.Change<IdentityData, Membership>(Module.Identity, Guid.Empty, data =>
             {
-                var entry = Rules.Found(data.Memberships.Find(x => x.Account == id && x.Center == center));
+                var entry = Rules.Found(data.Memberships.Find(x => x.Account == id && x.Center == center && !x.Archived));
                 var account = Rules.Found(data.Accounts.Find(x => x.Id == id));
                 GuardMembership(data, actor, center, id);
                 if (input.Name != null && input.Name != account.Name)
@@ -365,6 +374,33 @@ public static class Identity
                 data.Audit.Log(actor, "staff.update", id);
                 return updated;
             });
+        });
+        c.MapDelete("/staff/{id:guid}", async (Guid center, Guid id, State store, HttpContext context) =>
+        {
+            var token = SessionToken(context);
+            Rules.Require(token.Length == 64, "سجّل الدخول أولًا.", 401);
+            await store.Change<IdentityData, bool>(Module.Identity, Guid.Empty, data =>
+            {
+                var (actor, _) = Resolve(store, new(center, token, Configuration: true), Current(data, token), data);
+                Rules.Require(id != actor.Id, "لا يمكنك حذف حسابك الحالي.", 403);
+                var membership = Rules.Found(data.Memberships.Find(m => m.Center == center && m.Account == id));
+                var account = Rules.Found(data.Accounts.Find(a => a.Id == id && !a.Platform));
+                GuardMembership(data, actor, center, id);
+                if (membership.Archived) return false;
+
+                data.Memberships.Upsert(m => m == membership, membership with { Active = false, Archived = true });
+                data.Invites.RemoveAll(i => i.Center == center && i.Email == account.Email);
+                if (data.Memberships.All(m => m.Account != id || m.Archived))
+                {
+                    data.Accounts.Upsert(a => a.Id == id, account with { Active = false });
+                    Passwords.Revoke(data, id);
+                    data.Credentials.RemoveAll(x => x.Account == id);
+                    data.AndroidAttendanceKeys.RemoveAll(x => x.Account == id);
+                }
+                data.Audit.Log(actor, "staff.archive", id);
+                return true;
+            });
+            return Results.NoContent();
         });
         c.MapPut("/profile", async (Guid center, CenterEdit input, State store, HttpContext context) =>
         {
@@ -423,7 +459,7 @@ public static class Identity
     internal static void CheckNewAccount(IdentityData data, string email, Guid center)
     {
         Rules.Require(!data.Accounts.Any(a => a.Platform && a.Email == email), "استخدم بريدًا مختلفًا عن حساب المدير العام.");
-        Rules.Require(!data.Memberships.Any(m => m.Center == center && data.Accounts.Any(a => a.Id == m.Account && a.Email == email)),
+        Rules.Require(!data.Memberships.Any(m => m.Center == center && !m.Archived && data.Accounts.Any(a => a.Id == m.Account && a.Email == email)),
             "يوجد حساب بهذا البريد في المركز. يمكنك تعديل عضويته من الحسابات والصلاحيات.");
     }
     private static void ValidateRoles(Actor actor, string[] roles)
@@ -442,12 +478,13 @@ public static class Identity
     public static async Task<StaffView[]> Staff(State store, Guid center)
     {
         if (!store.Local(Module.Identity)) return await store.Send<StaffView[]>(Module.Identity, "/internal/staff", new StaffLookup(center));
-        var data = await store.Read<IdentityData>(Module.Identity, Guid.Empty);
-        return (from m in data.Memberships
-                join a in data.Accounts on m.Account equals a.Id
-                where m.Center == center
-                select new StaffView(a.Id, a.Name, m.Roles, m.Units, a.Active && m.Active)).ToArray();
+        return Staff(await store.Read<IdentityData>(Module.Identity, Guid.Empty), center, includeArchived: true);
     }
+    private static StaffView[] Staff(IdentityData data, Guid center, bool includeArchived) =>
+        (from m in data.Memberships
+         join a in data.Accounts on m.Account equals a.Id
+         where m.Center == center && (includeArchived || !m.Archived)
+         select new StaffView(a.Id, a.Name, m.Roles, m.Units, a.Active && m.Active)).ToArray();
     public record StaffLookup(Guid Center);
     public record StaffView(Guid Id, string Name, string[] Roles, Guid[] Units, bool Active);
     public record Login(string Email, string Password, string? Portal = null, Guid? Center = null);

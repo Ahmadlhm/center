@@ -64,7 +64,7 @@ public static class Passwords
         return new(account.Email, password, null);
     }
     private static string Temporary() => Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(18));
-    private static void Revoke(IdentityData data, Guid id)
+    internal static void Revoke(IdentityData data, Guid id)
     {
         data.Sessions.RemoveAll(x => x.Account == id);
         data.PasswordResets.RemoveAll(x => x.Account == id);
