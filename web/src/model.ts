@@ -18,7 +18,9 @@ export type Group = {
   days: number[];
   from: string;
   to: string;
+  schedule?: GroupSlot[] | null;
 };
+export type GroupSlot = { day: number; from: string; to: string };
 export type Period = { id: Key; name: string; start: string; end: string };
 export type Span = { surah: number; from: number; to: number };
 export type Student = {
@@ -97,6 +99,7 @@ export type Meeting = {
   version: number;
   lessonCourse: Key | null;
   replaces: Key | null;
+  scheduledGroupDay?: string | null;
 };
 export type MeetingType = {
   key: string;
@@ -264,6 +267,12 @@ export const date = (v: string, long = false) =>
     timeZone: "UTC",
   }).format(new Date(v + "T12:00:00Z"));
 export const dayOf = (v: string) => new Date(v + "T12:00:00Z").getUTCDay();
+export const groupSchedule = (group: Group): GroupSlot[] =>
+  group.schedule ?? group.days.map((day) => ({ day, from: group.from, to: group.to }));
+export const groupSlot = (group: Group, day: string): GroupSlot | undefined =>
+  day >= group.start && (!group.end || day < group.end)
+    ? groupSchedule(group).find((slot) => slot.day === dayOf(day))
+    : undefined;
 export const offset = (v: string, days: number) => {
   const dt = new Date(v + "T12:00:00Z");
   dt.setUTCDate(dt.getUTCDate() + days);

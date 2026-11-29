@@ -94,9 +94,9 @@ public static class StaffDuties
             .Select(m => m.Group!.Value).ToHashSet();
         foreach (var group in people.Groups.Where(g => !withMeetings.Contains(g.Id)).Select(g => people.GroupAt(g.Id, day)).OfType<Group>())
         {
-            if (!group.Active(day) || !group.Days.Contains(day.DayOfWeek) || !actor.CanSee(people, group)) continue;
-            var status = now < Rules.Instant(day, group.From, info.TimeZone) ? "scheduled" : "missing-meeting";
-            classes.Add(new(null, group.Id, group.Teacher, group.Name, group.From, group.To, status, null));
+            if (group.SlotOn(day) is not { } slot || !actor.CanSee(people, group)) continue;
+            var status = now < Rules.Instant(day, slot.From, info.TimeZone) ? "scheduled" : "missing-meeting";
+            classes.Add(new(null, group.Id, group.Teacher, group.Name, slot.From, slot.To, status, null));
         }
         return classes.OrderBy(c => c.From).ThenBy(c => c.Subject).ToArray();
     }

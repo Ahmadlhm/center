@@ -20,7 +20,8 @@ public static class People
             var (actor, info) = await Identity.Context(store, http, center);
             var data = await store.Read<PeopleData>(Module.People, center);
             var today = Rules.Today(info.TimeZone);
-            var groups = (actor.Admin ? data.Groups : data.Groups.Select(x => data.GroupAt(x.Id, today)).OfType<Group>()).Where(x => actor.CanSee(data, x)).ToArray();
+            var groups = data.Groups.Select(group => data.GroupAt(group.Id, today) ?? (actor.Admin ? group : null))
+                .OfType<Group>().Where(group => actor.CanSee(data, group)).ToArray();
             var enrollments = data.Enrollments.Where(x => groups.Any(group => group.Id == x.Group) && (actor.Admin || x.Active(today))).ToArray();
             var students = data.Students.Where(x => actor.Admin || enrollments.Any(e => e.Student == x.Id)).ToArray();
             var units = actor.Admin ? data.Units : data.Units.Where(x => groups.Any(group => data.InScope(group.Unit, [x.Id])) || data.InScope(x.Id, actor.Units)).ToList();
@@ -89,8 +90,8 @@ public static class People
         {
             var (actor, info) = await Identity.Context(store, http, center, configuration: true);
             actor.Admin();
-            Rules.Require(input.Days.Length != 0 && input.Days.All(Enum.IsDefined) && input.From < input.To && (input.End == null || input.End > input.Start),
-                "راجع تاريخ الشعبة وأيام الدوام وأوقاته.");
+            Rules.Require(input.End is null || input.End > input.Start, "تاريخ نهاية الشعبة يجب أن يلي تاريخ بدايتها.");
+            var schedule = GroupSchedule(input);
             var staff = await Identity.Staff(store, center);
             Rules.Require(staff.Any(x => x.Id == input.Teacher && x.Active && x.Roles.Contains("teacher")), "اختر معلّمًا نشطًا.");
             var today = Rules.Today(info.TimeZone);
@@ -101,7 +102,17 @@ public static class People
                 var existing = data.Groups.Find(x => x.Id == id);
                 var effective = existing is null ? input.Start : input.Effective ?? today;
                 Rules.Require(existing is null || effective >= today, "حدّد تاريخ السريان من اليوم فصاعدًا.");
-                var group = new Group(id, Rules.Required(input.Name), input.Unit, input.Teacher, input.Period, input.Start, input.End, input.Days.Distinct().ToArray(), input.From, input.To);
+                var hours = schedule;
+                if (input.Schedule is null && existing?.Schedule is { } saved &&
+                    saved.Select(slot => (slot.From, slot.To)).Distinct().Count() > 1)
+                {
+                    Rules.Require(existing.Days.Order().SequenceEqual(schedule.Select(slot => slot.Day)) &&
+                        schedule[0].From == existing.From && schedule[0].To == existing.To,
+                        "استخدم جدول الدوام اليومي لتعديل مواعيد هذه الشعبة.", 409);
+                    hours = saved;
+                }
+                var group = new Group(id, Rules.Required(input.Name), input.Unit, input.Teacher, input.Period, input.Start, input.End,
+                    hours.Select(slot => slot.Day).ToArray(), hours[0].From, hours[0].To, hours);
                 data.Groups.Upsert(x => x.Id == id, group);
                 if (existing is not null && !data.GroupHistory.Any(x => x.Group.Id == id)) data.GroupHistory.Add(new(existing, existing.Start));
                 data.GroupHistory.Upsert(x => x.Group.Id == id && x.Effective == effective, new(group, effective));
@@ -269,7 +280,25 @@ public static class People
     public record UnitKindsInput(string[] Kinds);
     public record UnitInput(string Name, string Kind, Guid? Parent, bool Active = true);
     public record PeriodInput(string Name, DateOnly Start, DateOnly End);
-    public record GroupInput(string Name, Guid? Unit, Guid Teacher, Guid? Period, DateOnly Start, DateOnly? End, DayOfWeek[] Days, TimeOnly From, TimeOnly To, DateOnly? Effective);
+    public record GroupInput(string Name, Guid? Unit, Guid Teacher, Guid? Period, DateOnly Start, DateOnly? End,
+        DayOfWeek[]? Days, TimeOnly? From, TimeOnly? To, DateOnly? Effective, GroupSlotInput?[]? Schedule);
+    public record GroupSlotInput(DayOfWeek? Day, TimeOnly? From, TimeOnly? To);
+
+    private static GroupSlot[] GroupSchedule(GroupInput input)
+    {
+        if (input.Schedule is { } schedule)
+        {
+            Rules.Require(schedule.Length is > 0 and <= 7 &&
+                schedule.All(slot => slot is { Day: { } day, From: { } from, To: { } to } && Enum.IsDefined(day) && from < to),
+                "اختر يوم دوام واحدًا على الأقل وحدّد بداية ونهاية صالحتين لكل يوم.");
+            var slots = schedule.Select(slot => new GroupSlot(slot!.Day!.Value, slot.From!.Value, slot.To!.Value)).OrderBy(slot => slot.Day).ToArray();
+            Rules.Require(slots.Select(slot => slot.Day).Distinct().Count() == slots.Length, "يمكن تحديد موعد دوام واحد لكل يوم.");
+            return slots;
+        }
+        Rules.Require(input.Days is { Length: > 0 } && input.Days.All(Enum.IsDefined) &&
+            input.From.HasValue && input.To.HasValue && input.From < input.To, "راجع أيام الدوام وأوقاته.");
+        return input.Days!.Distinct().Order().Select(day => new GroupSlot(day, input.From!.Value, input.To!.Value)).ToArray();
+    }
     private static long NumericNumber(string number) =>
         long.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : 0;
 

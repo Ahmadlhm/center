@@ -38,6 +38,13 @@ public static class Rules
         ?? (data.GroupHistory.Any(x => x.Group.Id == id) ? null : data.Groups.Find(x => x.Id == id));
     public static bool Active(this Enrollment e, DateOnly day) => e.Start <= day && (e.End is null || day < e.End);
     public static bool Active(this Group g, DateOnly day) => g.Start <= day && (g.End is null || day < g.End);
+    public static GroupSlot? SlotOn(this Group group, DateOnly date)
+    {
+        if (!group.Active(date)) return null;
+        var day = date.DayOfWeek;
+        if (group.Schedule is { } schedule) return schedule.FirstOrDefault(slot => slot.Day == day);
+        return group.Days.Contains(day) ? new(day, group.From, group.To) : null;
+    }
     public static bool InScope(this PeopleData data, Guid? unit, Guid[] roots, DateOnly? day = null)
     {
         var seen = new HashSet<Guid>();

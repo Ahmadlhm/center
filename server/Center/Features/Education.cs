@@ -109,14 +109,15 @@ public static class Education
             var people = await store.Read<PeopleData>(Module.People, center);
             var group = Rules.Found(people.GroupAt(groupId, input.Date));
             Rules.Require(actor.Admin || (actor.Teacher && group.Teacher == actor.Id), "هذه الشعبة خارج صلاحيتك.", 403);
-            Rules.Require(group.Active(input.Date) && group.Days.Contains(input.Date.DayOfWeek), "لا توجد حصة مجدولة في هذا اليوم.");
+            var slot = group.SlotOn(input.Date);
+            Rules.Require(slot is not null, "لا توجد حصة مجدولة في هذا اليوم.");
             Rules.Require(input.Date <= Rules.Today(info.TimeZone).AddDays(60), "الجدولة متاحة حتى ٦٠ يومًا.");
             return await store.Change<EducationData, Meeting>(Module.Education, center, data =>
             {
                 var existing = data.Meetings.Find(x => x.Group == groupId && x.Date == input.Date && x.Replaces is null);
                 if (existing is not null) return existing;
                 Rules.Require(!HasGroupDay(data, groupId, input.Date), "نُقل لقاء هذا اليوم. افتح موعده الجديد من سجل اللقاءات.", 409);
-                var meeting = ForGroup(group, input.Date, people, data, catalog);
+                var meeting = ForGroup(group, slot!, input.Date, people, data, catalog);
                 data.Meetings.Add(meeting);
                 data.Audit.Log(actor, "meeting.create", meeting.Id);
                 return meeting;
@@ -311,11 +312,11 @@ public static class Education
     public static bool HasGroupDay(EducationData data, Guid group, DateOnly day) =>
         data.Meetings.Any(m => m.Group == group && (m.Date == day || m.ScheduledGroupDay == day));
 
-    public static Meeting ForGroup(Group group, DateOnly day, PeopleData people, EducationData data, PlatformCatalog catalog)
+    public static Meeting ForGroup(Group group, GroupSlot slot, DateOnly day, PeopleData people, EducationData data, PlatformCatalog catalog)
     {
         var roster = people.Enrollments.Where(x => x.Group == group.Id && x.Active(day)).Select(x => x.Student).Distinct().ToArray();
         var type = Catalog.Settings(data, Catalog.ForCenter(data, catalog)).Types.First(x => x.Active);
-        return Build(group.Id, null, day, group.From, group.To, type, group.Teacher, group.Teacher, group.Teacher,
+        return Build(group.Id, null, day, slot.From, slot.To, type, group.Teacher, group.Teacher, group.Teacher,
             [group.Teacher], roster, group.Unit, people.At(day).Version);
     }
     private static Meeting Build(Guid? group, Guid? course, DateOnly date, TimeOnly from, TimeOnly to, MeetingType type, Guid attendance, Guid lesson, Guid practice, Guid[] teachers, Guid[] roster, Guid? unit, Guid rule) =>

@@ -24,6 +24,7 @@ import {
   days,
   dayOf,
   fmt,
+  groupSlot,
   go,
   groupOf,
   latestRulesByDate,
@@ -73,7 +74,9 @@ function CurrentDuty({ c }: { c: Context }) {
   }).format(now);
   const during = (from: string, to: string) => clock(from) <= localTime && localTime < clock(to);
   const todayMeetings = c.education.meetings.filter((meeting) => meeting.date === today);
-  const officialGroups = new Set(todayMeetings.map((meeting) => meeting.group));
+  const officialGroups = new Set(c.education.meetings
+    .filter((meeting) => meeting.date === today || meeting.scheduledGroupDay === today)
+    .map((meeting) => meeting.group));
   const liveMeetings = todayMeetings.filter(
     (meeting) => meeting.state !== "cancelled" && during(meeting.from, meeting.to),
   );
@@ -89,10 +92,8 @@ function CurrentDuty({ c }: { c: Context }) {
   const liveTeachers = c.staff.filter((teacher) => teacher.roles.includes("teacher") && teacherIds.has(teacher.id));
   const liveGroups = groups.flatMap((group) => {
     const meeting = liveMeetings.find((item) => item.group === group.id);
-    const scheduled = !officialGroups.has(group.id) && group.start <= today &&
-      (!group.end || today < group.end) &&
-      group.days.includes(dayOf(today)) && during(group.from, group.to);
-    return meeting || scheduled ? [{ group, meeting }] : [];
+    const slot = meeting ?? (officialGroups.has(group.id) ? undefined : groupSlot(group, today));
+    return slot && during(slot.from, slot.to) ? [{ group, meeting, slot }] : [];
   });
   return (
     <section className="card current-duty">
@@ -107,10 +108,10 @@ function CurrentDuty({ c }: { c: Context }) {
       <div className="current-duty-grid">
         <div className="duty-column">
           <h3><FolderTree size={18} /> الشعب في الدوام <b>{fmt(liveGroups.length)}</b></h3>
-          {liveGroups.length ? <ul>{liveGroups.map(({ group, meeting }) => (
+          {liveGroups.length ? <ul>{liveGroups.map(({ group, meeting, slot }) => (
             <li key={group.id}>
               <a href={meeting ? "#meeting/" + meeting.id : "#group/" + group.id}>{group.name}</a>
-              <small dir="ltr">{clock(meeting?.from ?? group.from)} – {clock(meeting?.to ?? group.to)}</small>
+              <small dir="ltr">{clock(slot.from)} – {clock(slot.to)}</small>
               {!meeting && <small>لم يُفتح الكشف</small>}
             </li>
           ))}</ul> : <p>لا توجد شعب في الدوام الآن.</p>}
