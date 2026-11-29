@@ -199,7 +199,7 @@ export function Setup({
                 <b>{fmt(c.people.rule.lateMinutes)} دقيقة بعد البداية</b>
               </span>
             </div>
-            {c.people.rules.length > 0 && (
+            {latestRulesByDate(c.people.rules).length > 0 && (
               <Table
                 headers={[
                   "تاريخ السريان",
@@ -228,17 +228,28 @@ export function Setup({
                     <td>{r.countExcused ? "نعم" : "لا"}</td>
                     <td>{fmt(r.lateMinutes)} دقيقة</td>
                     <td>
-                      {r.effective >= c.people.today && (
+                      <div className="actions">
+                        {(r.version === c.people.rule.version || r.effective >= c.people.today) && (
+                          <Button
+                            kind="outline"
+                            onClick={() => {
+                              setSelectedRule(r);
+                              setModal("rule");
+                            }}
+                          >
+                            تعديل
+                          </Button>
+                        )}
                         <Button
-                          kind="outline"
+                          kind="outline danger"
                           onClick={() => {
                             setSelectedRule(r);
-                            setModal("rule");
+                            setModal("delete-rule");
                           }}
                         >
-                          تعديل
+                          حذف
                         </Button>
-                      )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -300,29 +311,7 @@ export function Setup({
         <UnitForm c={c} item={unit} close={() => setModal("")} />
       )}
       {modal === "unit-kinds" && (
-        <Dialog
-          title="تسميات وحدات المركز"
-          close={() => setModal("")}
-          submit={async (form) => {
-            const kinds = val(form, "kinds")
-              .split(/\r?\n/)
-              .map((kind) => kind.trim())
-              .filter(Boolean);
-            await api(f(c, "/people/unit-kinds"), "PUT", { kinds });
-            await c.refresh();
-            c.notify("حُفظت تسميات وحدات المركز");
-          }}
-        >
-          <Field label="التسميات المتاحة">
-            <textarea
-              name="kinds"
-              rows={6}
-              defaultValue={(c.people.unitKinds ?? c.catalog.unitKinds).join("\n")}
-              required
-            />
-          </Field>
-          <p>اكتب كل تسمية في سطر. لتغيير تسمية وحدة مسجّلة، افتح «تعديل» بجانبها.</p>
-        </Dialog>
+        <UnitKindsDialog c={c} close={() => setModal("")} />
       )}
       {modal === "period" && (
         <Dialog
@@ -363,6 +352,21 @@ export function Setup({
       )}
       {modal === "rule" && (
         <RuleForm c={c} selected={selectedRule} close={() => setModal("")} />
+      )}
+      {modal === "delete-rule" && selectedRule && (
+        <Dialog
+          title="حذف قاعدة التشغيل"
+          close={() => setModal("")}
+          confirm="حذف القاعدة"
+          confirmKind="outline danger"
+          submit={async () => {
+            await api(f(c, "/people/rules/" + selectedRule.version), "DELETE");
+            await c.refresh();
+            c.notify("حُذفت قاعدة التشغيل");
+          }}
+        >
+          <p>ستتوقف القاعدة عن السريان. عند حذف القاعدة السارية، تُطبّق أقرب قاعدة متاحة أو الإعدادات الافتراضية.</p>
+        </Dialog>
       )}
       {modal === "policy" && (
         <Dialog
@@ -445,6 +449,43 @@ export function Setup({
     </>
   );
 }
+export function UnitKindsDialog({
+  c,
+  close,
+  saved,
+}: {
+  c: Context;
+  close: () => void;
+  saved?: (kinds: string[]) => void;
+}) {
+  return (
+    <Dialog
+      title="تسميات وحدات المركز"
+      close={close}
+      submit={async (form) => {
+        const kinds = val(form, "kinds")
+          .split(/\r?\n/)
+          .map((kind) => kind.trim())
+          .filter(Boolean);
+        await api(f(c, "/people/unit-kinds"), "PUT", { kinds });
+        if (saved) saved(kinds);
+        else await c.refresh();
+        c.notify("حُفظت تسميات وحدات المركز");
+      }}
+    >
+      <Field label="التسميات المتاحة">
+        <textarea
+          name="kinds"
+          rows={6}
+          defaultValue={(c.people.unitKinds ?? c.catalog.unitKinds).join("\n")}
+          required
+        />
+      </Field>
+      <p>اكتب كل تسمية في سطر. لتغيير تسمية وحدة مسجّلة، افتح «تعديل» بجانبها.</p>
+    </Dialog>
+  );
+}
+
 function UnitForm({
   c,
   item,
@@ -534,6 +575,7 @@ function RuleForm({
 }) {
   const { today } = c.people;
   const rule = selected ?? c.people.rule;
+  const effective = selected && selected.effective > today ? selected.effective : today;
   const [lat, setLat] = useState(rule.latitude?.toString() ?? "");
   const [lon, setLon] = useState(rule.longitude?.toString() ?? "");
   return (
@@ -542,8 +584,9 @@ function RuleForm({
       close={close}
       wide
       submit={async (form) => {
-        await api(f(c, "/people/rules"), "POST", {
-          effective: selected?.effective ?? val(form, "effective"),
+        const path = "/people/rules" + (selected ? "/" + selected.version : "");
+        await api(f(c, path), selected ? "PUT" : "POST", {
+          effective: selected ? effective : val(form, "effective"),
           groupLimit: num(form, "groupLimit"),
           countExcused: form.has("countExcused"),
           closeHours: num(form, "closeHours"),
@@ -559,6 +602,9 @@ function RuleForm({
         c.notify("حُفظت قواعد التشغيل");
       }}
     >
+      {selected && selected.effective < today && (
+        <p>يسري التعديل من اليوم، وتبقى القاعدة السابقة محفوظة للسجلات التاريخية.</p>
+      )}
       <label className="check-line">
         <input
           type="checkbox"
@@ -572,7 +618,7 @@ function RuleForm({
           <input
             name="effective"
             type="date"
-            defaultValue={selected?.effective ?? today}
+            defaultValue={effective}
             readOnly={selected !== undefined}
             min={today}
             required

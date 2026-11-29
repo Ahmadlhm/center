@@ -168,18 +168,41 @@ public static class People
         g.MapPost("/rules", async (Guid center, Rule input, State store, HttpContext http) =>
         {
             var (actor, info) = await Identity.Context(store, http, center, configuration: true);
-            actor.Admin();
-            Rules.Require(input.Effective >= Rules.Today(info.TimeZone) && input.GroupLimit is >= 1 and <= 30 &&
-                input.CloseHours is >= 1 and <= 720 && input.OpenMinutes is >= 0 and <= 120 && input.LateMinutes is >= 0 and <= 720 &&
-                input.Radius is >= 10 and <= 10000 && input.Accuracy is >= 5 and <= 1000 &&
-                ((input.Latitude is null && input.Longitude is null) || (input.Latitude is >= -90 and <= 90 && input.Longitude is >= -180 and <= 180)), "راجع حدود قواعد الدوام والتسجيل.");
+            Rules.Require(input.Effective >= Rules.Today(info.TimeZone), "حدّد تاريخ السريان من اليوم فصاعدًا.");
+            ValidateRule(input);
+            return await store.Change<PeopleData, Rule>(Module.People, center, data =>
+                SaveRule(data, actor, input));
+        });
+        g.MapPut("/rules/{version:guid}", async (Guid center, Guid version, Rule input, State store, HttpContext http) =>
+        {
+            var (actor, info) = await Identity.Context(store, http, center, configuration: true);
+            ValidateRule(input);
+            var today = Rules.Today(info.TimeZone);
             return await store.Change<PeopleData, Rule>(Module.People, center, data =>
             {
-                var rule = input with { Version = Guid.NewGuid() };
-                data.Rules.Add(rule);
-                data.Audit.Log(actor, "rule.save", rule.Version);
-                return rule;
+                var rule = ScheduledRule(data, version);
+                Rules.Require(rule.Effective >= today || data.At(today) == rule, "يمكن تعديل القاعدة السارية أو المجدولة فقط.", 409);
+                return SaveRule(data, actor, input with { Effective = rule.Effective < today ? today : rule.Effective });
             });
+        });
+        g.MapDelete("/rules/{version:guid}", async (Guid center, Guid version, State store, HttpContext http) =>
+        {
+            var (actor, info) = await Identity.Context(store, http, center, configuration: true);
+            var today = Rules.Today(info.TimeZone);
+            await store.Change<PeopleData, bool>(Module.People, center, data =>
+            {
+                if (data.Rules.FindLast(x => x.Version == version) is { RetiredOn: not null }) return false;
+                var rule = ScheduledRule(data, version);
+                for (var i = 0; i < data.Rules.Count; i++)
+                {
+                    var revision = data.Rules[i];
+                    if (revision.Effective == rule.Effective && revision.RetiredOn is null)
+                        data.Rules[i] = revision with { RetiredOn = today };
+                }
+                data.Audit.Log(actor, "rule.retire", version);
+                return true;
+            });
+            return Results.NoContent();
         });
         g.MapPost("/policy", async (Guid center, Policy input, State store, HttpContext http) =>
         {
@@ -195,6 +218,29 @@ public static class People
         });
         app.MapPost("/internal/import", async (ImportCommit input, State store) => await Commit(store, input));
     }
+
+    private static void ValidateRule(Rule input) =>
+        Rules.Require(input.GroupLimit is >= 1 and <= 30 &&
+            input.CloseHours is >= 1 and <= 720 && input.OpenMinutes is >= 0 and <= 120 && input.LateMinutes is >= 0 and <= 720 &&
+            input.Radius is >= 10 and <= 10000 && input.Accuracy is >= 5 and <= 1000 &&
+            ((input.Latitude is null && input.Longitude is null) || (input.Latitude is >= -90 and <= 90 && input.Longitude is >= -180 and <= 180)), "راجع حدود قواعد الدوام والتسجيل.");
+
+    private static Rule SaveRule(PeopleData data, Actor actor, Rule input)
+    {
+        var rule = input with { Version = Guid.NewGuid(), RetiredOn = null };
+        data.Rules.Add(rule);
+        data.Audit.Log(actor, "rule.save", rule.Version);
+        return rule;
+    }
+
+    private static Rule ScheduledRule(PeopleData data, Guid version)
+    {
+        var rule = Rules.Found(data.Rules.FindLast(x => x.Version == version && x.RetiredOn == null));
+        Rules.Require(data.Rules.FindLast(x => x.Effective == rule.Effective && x.RetiredOn == null) == rule,
+            "تغيّرت القاعدة. حدّث الصفحة قبل المتابعة.", 409);
+        return rule;
+    }
+
     public static Task<Guid[]> Commit(State store, ImportCommit input) => store.Change<PeopleData, Guid[]>(Module.People, input.Actor.Center, data =>
     {
         input.Actor.Admin();

@@ -171,10 +171,15 @@ try {
   await call(director, "DELETE", teacherPath, undefined, 403);
   await call(director, "GET", settings, undefined, 403);
   const kindsPath = local + "/people/unit-kinds";
+  const catalogPath = local + "/education/catalog";
+  const globalCatalog = await call(context.request, "GET", auth + "/catalog");
   const centerKinds = ["مسار", "حلقة"];
   await call(director, "PUT", kindsPath, { kinds: centerKinds }, 403);
   await call(teacher, "PUT", kindsPath, { kinds: centerKinds }, 403);
   await call(secondAccount, "PUT", kindsPath, { kinds: centerKinds }, 403);
+  await call(director, "PUT", catalogPath, globalCatalog, 403);
+  await call(teacher, "PUT", catalogPath, globalCatalog, 403);
+  await call(secondAccount, "PUT", catalogPath, globalCatalog, 403);
   const assign = { roles: ["center-config", "admin"], units: [], active: true };
   await call(director, "PUT", local + "/identity/staff/" + session.id, assign, 403);
   await call(context.request, "PUT", local + "/identity/staff/" + session.id, assign);
@@ -204,6 +209,88 @@ try {
   await workspace.getByRole("option", { name: centerKinds[1], exact: true }).click();
   await unitDialog.getByRole("button", { name: "حفظ", exact: true }).click();
   await workspace.getByRole("row").filter({ hasText: "وحدة اختبار " + suffix }).getByText(centerKinds[1], { exact: true }).waitFor();
+  await workspace.getByRole("button", { name: "كتالوج المركز", exact: true }).click();
+  await workspace.getByRole("button", { name: "أنواع الوحدات", exact: true }).click();
+  await workspace.getByRole("button", { name: "تعديل التسميات", exact: true }).click();
+  assert.equal(await kindDialog.getByLabel("التسميات المتاحة").inputValue(), centerKinds.join("\n"));
+  await kindDialog.getByRole("button", { name: "إلغاء", exact: true }).click();
+  await workspace.getByRole("button", { name: "مناهج التلاوة", exact: true }).click();
+  for (const level of ["التمهيدية", "المتوسطة", "المتقدمة"]) {
+    const section = workspace.locator("details").filter({ has: workspace.locator("summary").filter({ hasText: level }) });
+    await section.locator("summary").click();
+    assert.equal(await section.getByLabel("عدد الأجزاء التي يختارها الطالب").count(), 0);
+  }
+  const ijaza = workspace.locator("details").filter({ has: workspace.locator("summary").filter({ hasText: "الإجازة" }) });
+  await ijaza.locator("summary").click();
+  assert.equal(await ijaza.getByLabel("عدد الأجزاء التي يختارها الطالب").inputValue(), "2");
+  await workspace.getByRole("button", { name: "فصول المنير", exact: true }).click();
+  const chapterTitle = "الفصل المخصص للمركز";
+  await workspace.getByLabel("عنوان الفصل 1", { exact: true }).fill(chapterTitle);
+  await workspace.getByRole("button", { name: "حفظ الكتالوج", exact: true }).click();
+  await workspace.getByRole("button", { name: "تراجع عن التعديلات", exact: true }).waitFor({ state: "hidden" });
+  const effectiveCatalog = await call(director, "GET", catalogPath);
+  assert.equal(effectiveCatalog.chapters[0].title, chapterTitle);
+  assert.equal((await call(context.request, "GET", auth + "/catalog")).chapters[0].title, globalCatalog.chapters[0].title);
+  assert.equal((await call(secondAccount, "GET", "/api/centers/" + secondId + "/education/catalog")).chapters[0].title, globalCatalog.chapters[0].title);
+
+  const firstLevel = effectiveCatalog.levels.find(level => level.key === "التمهيدية");
+  firstLevel.chooseJuz = 1;
+  const localType = { key: randomUUID(), name: "تطبيق المركز", lesson: true, practice: false };
+  effectiveCatalog.tajweedTypes.push(localType);
+  effectiveCatalog.contestLevels[0].name = "فئة المسابقة لهذا المركز";
+  const savedCatalog = await call(director, "PUT", catalogPath, effectiveCatalog);
+  assert.equal(savedCatalog.levels.find(level => level.key === firstLevel.key).chooseJuz, 0);
+  assert(savedCatalog.tajweedTypes.some(type => type.key === localType.key));
+  assert.equal(savedCatalog.contestLevels[0].name, "فئة المسابقة لهذا المركز");
+  await call(director, "PUT", catalogPath, effectiveCatalog, 409);
+
+  const rulesPath = local + "/people/rules";
+  const baseline = await call(director, "GET", settings);
+  const student = randomUUID();
+  await call(director, "PUT", local + "/people/students/" + student, { name: "طالب اختبار", baseline: [] });
+  const course = randomUUID();
+  const coursePath = local + "/education/courses/" + course;
+  const teacherId = teacherSession.id;
+  await call(director, "PUT", coursePath, {
+    name: "دورة تلاوة من كتالوج المركز", type: "recitation", level: firstLevel.key,
+    teachers: [teacherId], groups: [], students: [student], status: "active", criterion: "manual",
+  });
+  assert.equal((await call(director, "GET", coursePath)).curriculum.chapters[0].title, chapterTitle);
+  await call(director, "PUT", coursePath + "/students/" + student + "/memorization", { juz: [1] }, 400);
+  await call(director, "PUT", coursePath + "/students/" + student + "/grade", { state: "passed" });
+  const meeting = await call(director, "POST", local + "/education/meetings", {
+    course, date: baseline.today, from: "10:00", to: "11:00", kind: localType.key,
+    attendanceBy: teacherId, lessonBy: teacherId, practiceBy: teacherId,
+  });
+  savedCatalog.chapters[0].title = "عنوان الفصل بعد التعديل";
+  savedCatalog.tajweedTypes.find(type => type.key === localType.key).name = "نوع لقاء محدّث";
+  await call(director, "PUT", catalogPath, savedCatalog);
+  assert.equal((await call(director, "GET", coursePath)).curriculum.chapters[0].title, chapterTitle);
+  const oldMeeting = await call(director, "GET", local + "/education/meetings/" + meeting.id);
+  assert.equal(oldMeeting.types.find(type => type.key === localType.key).name, localType.name);
+
+  const rule = await call(director, "POST", rulesPath, { ...baseline.rule, effective: baseline.today, groupLimit: 2 });
+  await workspace.reload();
+  await workspace.getByRole("button", { name: "الهيكل والموقع", exact: true }).click();
+  await workspace.getByRole("button", { name: "قواعد التشغيل", exact: true }).click();
+  const activeRule = workspace.getByRole("row").filter({ has: workspace.getByText("سارية", { exact: true }) });
+  await activeRule.getByRole("button", { name: "تعديل", exact: true }).click();
+  const ruleDialog = workspace.getByRole("dialog", { name: "تعديل قواعد التشغيل" });
+  await ruleDialog.getByLabel("أقصى عدد شعب للطالب", { exact: true }).fill("3");
+  await ruleDialog.getByRole("button", { name: "حفظ", exact: true }).click();
+  await ruleDialog.waitFor({ state: "hidden" });
+  const edited = (await call(director, "GET", settings)).rule;
+  assert.notEqual(edited.version, rule.version);
+  assert.equal((await call(director, "GET", settings)).rule.groupLimit, 3);
+  await call(teacher, "DELETE", rulesPath + "/" + edited.version, undefined, 403);
+  await activeRule.getByRole("button", { name: "حذف", exact: true }).click();
+  const retireDialog = workspace.getByRole("dialog", { name: "حذف قاعدة التشغيل" });
+  await retireDialog.getByRole("button", { name: "حذف القاعدة", exact: true }).click();
+  await activeRule.waitFor({ state: "detached" });
+  const afterDeletion = await call(director, "GET", settings);
+  assert.equal(afterDeletion.rule.groupLimit, baseline.rule.groupLimit);
+  assert(afterDeletion.rules.some(entry => entry.version === edited.version && entry.retiredOn === baseline.today));
+  assert(afterDeletion.rules.every(entry => entry.retiredOn === baseline.today));
   await workspace.getByRole("link", { name: "الحسابات", exact: true }).click();
   await workspace.getByRole("button", { name: "إضافة حساب", exact: true }).click();
   assert.equal(await workspace.getByRole("checkbox", { name: "مدير منصة المركز" }).count(), 0);
@@ -262,7 +349,7 @@ try {
     ),
     [],
   );
-  console.log("PASS: center provisioning, scoped account deletion, retained staff history and independent replacement accounts.");
+  console.log("PASS: center provisioning, isolated catalog and rule settings, preserved course and meeting history, and scoped account deletion.");
 } finally {
   await Promise.all([director.dispose(), teacher.dispose(), browser.close()]);
 }

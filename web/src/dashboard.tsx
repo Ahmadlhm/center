@@ -151,13 +151,12 @@ function CurrentDuty({ c }: { c: Context }) {
 }
 
 function rate(c: Context, from: string, end: string) {
-  const currentByDate = latestRulesByDate(c.people.rules);
   const rows = c.education.meetings
     .filter((m) => m.date >= from && m.date <= end && m.state !== "cancelled")
     .flatMap((meeting) => {
       const rule =
         c.people.rules.find((x) => x.version === meeting.ruleVersion) ??
-        currentByDate.find((x) => x.effective <= meeting.date) ??
+        latestRulesByDate(c.people.rules, meeting.date).find((x) => x.effective <= meeting.date) ??
         c.people.rule;
       return meeting.marks.map((mark) => ({ mark, rule }));
     });

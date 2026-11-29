@@ -38,6 +38,7 @@ export type Enrollment = {
 };
 export type Rule = {
   version: string;
+  retiredOn?: string | null;
   effective: string;
   groupLimit: number;
   countExcused: boolean;
@@ -50,8 +51,9 @@ export type Rule = {
   accuracy: number;
   allowAttendanceReview: boolean;
 };
-export function latestRulesByDate(rules: Rule[]) {
-  return [...new Map(rules.map((rule) => [rule.effective, rule])).values()]
+export function latestRulesByDate(rules: Rule[], day?: string) {
+  return [...new Map(rules.filter((rule) => !rule.retiredOn || (day && day < rule.retiredOn))
+    .map((rule) => [rule.effective, rule])).values()]
     .sort((a, b) => b.effective.localeCompare(a.effective));
 }
 export type People = {
@@ -75,6 +77,7 @@ export type Mark = {
   note: string | null;
 };
 export type Meeting = {
+  typeSnapshot?: MeetingType | null;
   ruleVersion?: string;
   id: Key;
   group: Key | null;

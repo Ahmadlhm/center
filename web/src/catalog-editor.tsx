@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { api, message, uid } from "./model";
 import type { Catalog, RecitationLevel } from "./quran";
 import {
@@ -14,11 +14,17 @@ import {
   Tabs,
 } from "./ui";
 
+const fixedPartLevels = new Set(["التمهيدية", "المتوسطة", "المتقدمة"]);
+
 export function CatalogEditor({
   catalog,
+  centerId,
+  unitTypes,
   saved,
 }: {
   catalog: Catalog;
+  centerId?: string;
+  unitTypes?: ReactNode;
   saved: (next: Catalog) => void;
 }) {
   const [draft, setDraft] = useState(catalog);
@@ -37,7 +43,8 @@ export function CatalogEditor({
     setBusy(true);
     setError("");
     try {
-      const next = await api<Catalog>("/api/auth/catalog", "PUT", draft);
+      const path = centerId ? "/api/centers/" + centerId + "/education/catalog" : "/api/auth/catalog";
+      const next = await api<Catalog>(path, "PUT", draft);
       setDraft(next);
       saved(next);
     } catch (error) {
@@ -63,7 +70,7 @@ export function CatalogEditor({
   return (
     <>
       <section className="card">
-        <CardHead title="كتالوج المنصة" desc={"نسخة " + draft.version}>
+        <CardHead title={centerId ? "كتالوج المركز" : "كتالوج المنصة"} desc={"نسخة " + draft.version}>
           <div className="actions">
             {dirty && (
               <Button
@@ -163,17 +170,19 @@ export function CatalogEditor({
                       }
                     />
                   </div>
-                  <Field label="عدد الأجزاء التي يختارها الطالب">
-                    <input
-                      type="number"
-                      min="0"
-                      max="30"
-                      value={row.chooseJuz}
-                      onChange={(e) =>
-                        updateLevel(row, { chooseJuz: +e.target.value })
-                      }
-                    />
-                  </Field>
+                  {!fixedPartLevels.has(row.key) && (
+                    <Field label="عدد الأجزاء التي يختارها الطالب">
+                      <input
+                        type="number"
+                        min="0"
+                        max="30"
+                        value={row.chooseJuz}
+                        onChange={(e) =>
+                          updateLevel(row, { chooseJuz: +e.target.value })
+                        }
+                      />
+                    </Field>
+                  )}
                   <label className="check-line">
                     <input
                       type="checkbox"
@@ -184,7 +193,7 @@ export function CatalogEditor({
                     />
                     مستوى نشط
                   </label>
-                  {row.chooseJuz > 0 && (
+                  {!fixedPartLevels.has(row.key) && row.chooseJuz > 0 && (
                     <div className="field wide">
                       <span>الأجزاء المستثناة من الاختيار</span>
                       <Checks
@@ -348,7 +357,7 @@ export function CatalogEditor({
           )}
         </section>
       )}
-      {tab === "units" && (
+      {tab === "units" && (unitTypes ?? (
         <section className="card panel">
           <Field label="تسميات الوحدات الافتراضية، كل تسمية في سطر">
             <textarea
@@ -358,7 +367,7 @@ export function CatalogEditor({
             />
           </Field>
         </section>
-      )}
+      ))}
       {tab === "meetings" && (
         <div className="catalog-stack">
           {(["groupTypes", "tajweedTypes"] as const).map((key) => (
