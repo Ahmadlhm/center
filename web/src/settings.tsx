@@ -740,6 +740,7 @@ export function StaffPage({ c }: { c: Context }) {
   const [credentials, setCredentials] = useState<IssuedCredentials>();
   const [reset, setReset] = useState<Staff>();
   const [clearKeys, setClearKeys] = useState<Staff>();
+  const [removeStaff, setRemoveStaff] = useState<Staff>();
   const [activeStaff, setActiveStaff] = useState<Staff>();
   const [roles, setRoles] = useState<string[]>([]);
   const [units, setUnits] = useState<string[]>([]);
@@ -779,17 +780,22 @@ export function StaffPage({ c }: { c: Context }) {
               </td>
               <td>
                 {s.id !== c.user.id && (c.user.platform || !s.roles.includes("center-config")) && (
-                  <Button
-                    kind="outline"
-                    onClick={() => {
-                      setActiveStaff(s);
-                      setRoles(s.roles);
-                      setUnits(s.units);
-                      setInvite(true);
-                    }}
-                  >
-                    تعديل
-                  </Button>
+                  <>
+                    <Button
+                      kind="outline"
+                      onClick={() => {
+                        setActiveStaff(s);
+                        setRoles(s.roles);
+                        setUnits(s.units);
+                        setInvite(true);
+                      }}
+                    >
+                      تعديل
+                    </Button>
+                    <Button kind="outline danger" onClick={() => setRemoveStaff(s)}>
+                      حذف الحساب
+                    </Button>
+                  </>
                 )}
                 {s.active && s.accountManageable !== false && (
                   <Button kind="outline" onClick={() => setReset(s)}>
@@ -910,6 +916,21 @@ export function StaffPage({ c }: { c: Context }) {
           confirm="إبطال وسائل التحقق"
         >
           <p>يُسجّل الموظف دخوله من جديد ويعيد تفعيل إثبات الحضور على جهازه.</p>
+        </Dialog>
+      )}
+      {removeStaff && (
+        <Dialog
+          title={"حذف حساب " + removeStaff.name}
+          close={() => setRemoveStaff(undefined)}
+          submit={async () => {
+            await api(f(c, "/identity/staff/" + removeStaff.id), "DELETE");
+            await c.refresh();
+            c.notify("حُذف الحساب من المركز");
+          }}
+          confirm="حذف الحساب"
+          confirmKind="outline danger"
+        >
+          <p>ينتهي وصول الموظف إلى المركز ويختفي حسابه من القائمة. تبقى سجلاته السابقة محفوظة.</p>
         </Dialog>
       )}
       {reset && (

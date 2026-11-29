@@ -340,6 +340,7 @@ export function Dialog({
   children,
   submit,
   confirm = "حفظ",
+  confirmKind = "primary",
   wide = false,
 }: {
   title: string;
@@ -347,6 +348,7 @@ export function Dialog({
   children: ReactNode;
   submit?: (form: FormData) => Promise<void>;
   confirm?: string;
+  confirmKind?: string;
   wide?: boolean;
 }) {
   const [error, setError] = useState("");
@@ -404,7 +406,7 @@ export function Dialog({
             <Button kind="outline" onClick={close} disabled={busy}>
               إلغاء
             </Button>
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" kind={confirmKind} disabled={busy}>
               {busy && <LoaderCircle className="spin" size={17} />} {confirm}
             </Button>
           </footer>
