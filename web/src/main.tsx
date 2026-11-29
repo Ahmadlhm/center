@@ -8,6 +8,7 @@ import { CenterConfiguration } from "./center-configuration";
 import { Directory, BrandMark, centerPath, formLogo, type Brand, type PublicCenter, type DirectoryData } from "./center-directory";
 import { CatalogEditor } from "./catalog-editor";
 import { PlatformActivity } from "./platform-activity";
+import { PlatformPermissions } from "./platform-permissions";
 import { StaffDuty } from "./staff-duty";
 import type { Catalog } from "./quran";
 import { InboxButton } from "./inbox";
@@ -529,6 +530,7 @@ function Platform({
           { value: "configuration", name: "إعدادات المراكز" },
           { value: "catalog", name: "كتالوج المنصة" },
           { value: "activity", name: "سجل النشاط" },
+          { value: "permissions", name: "الصلاحيات" },
           { value: "brand", name: "هوية المنصة" },
           { value: "account", name: "حسابي" },
         ]}
@@ -635,6 +637,7 @@ function Platform({
         <CatalogEditor catalog={catalog} saved={setCatalog} />
       )}
       {tab === "activity" && <PlatformActivity />}
+      {tab === "permissions" && <PlatformPermissions />}
       {deleteCenter && (
         <Dialog title={"حذف " + deleteCenter.name} confirm="حذف المركز"
           close={() => setDeleteCenter(undefined)}
@@ -1039,7 +1042,7 @@ function Workspace({
             <div className="divider" />
             <button
               className="account"
-              aria-label={user.name + " · " + roleLabel(center.roles)}
+              aria-label={user.name + " · " + (center.roleNames?.join("، ") || roleLabel(center.roles))}
               onClick={() => setMenu(!menu)}
               aria-expanded={menu}
             >
@@ -1048,7 +1051,7 @@ function Workspace({
               </span>
               <span>
                 <b>{user.name}</b>
-                <small>{roleLabel(center.roles)}</small>
+                <small>{center.roleNames?.join("، ") || roleLabel(center.roles)}</small>
               </span>
               <ChevronDown size={15} />
             </button>

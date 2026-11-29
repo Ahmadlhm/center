@@ -19,6 +19,7 @@ public record CenterInfo(Guid Id, string Name, string TimeZone, bool Active = tr
 public record Invite(string Hash, string Name, string Email, Guid Center, string[] Roles, Guid[] Units, DateTimeOffset Expires);
 public record PasswordReset(Guid Account, string Hash, DateTimeOffset Expires);
 public record Audit(DateTimeOffset At, Guid By, string Action, string Target, string? Reason = null);
+public record AccessRole(string Id, string Name, string Description, string[] Grants, int Version = 1);
 public sealed class IdentityData
 {
     public PlatformBrand Brand { get; set; } = new("بوابة المراكز القرآنية", null);
@@ -27,6 +28,7 @@ public sealed class IdentityData
     public List<PasswordReset> PasswordResets { get; init; } = [];
     public List<Account> Accounts { get; init; } = [];
     public List<Membership> Memberships { get; init; } = [];
+    public Dictionary<string, AccessRole> Roles { get; init; } = new(StringComparer.Ordinal);
     public List<Session> Sessions { get; init; } = [];
     public List<Request> Requests { get; init; } = [];
     public List<CenterInfo> Centers { get; init; } = [];

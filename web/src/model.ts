@@ -198,6 +198,8 @@ export type Staff = {
   id: Key;
   name: string;
   roles: string[];
+  assignedRoles?: string[];
+  roleNames?: string[];
   units: Key[];
   active: boolean;
 };
@@ -208,7 +210,14 @@ export type Center = {
   logo?: string | null;
   mapUrl?: string | null;
   roles: string[];
+  roleNames?: string[];
   units: Key[];
+};
+export type RoleOption = {
+  id: string;
+  name: string;
+  description: string;
+  grants: string[];
 };
 export type Session = {
   id: Key;

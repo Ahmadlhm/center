@@ -7,6 +7,7 @@ import {
   type Context,
   type Education,
   type People,
+  type RoleOption,
   type Session,
   type Staff,
 } from "./model";
@@ -32,13 +33,13 @@ export function CenterConfiguration({
   onTab: (tab: string) => void;
 }) {
   const [data, setData] =
-    useState<Pick<Context, "people" | "education" | "staff" | "catalog">>();
+    useState<Pick<Context, "people" | "education" | "staff" | "catalog"> & { roles: RoleOption[] }>();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [editUnitKinds, setEditUnitKinds] = useState(false);
   const endpoint = base(center);
   const refresh = useCallback(async () => {
-    const [people, teaching, staff, catalog] = await Promise.all([
+    const [people, teaching, staff, catalog, roles] = await Promise.all([
       api<Omit<People, "students" | "enrollments">>(
         endpoint + "/people/configuration",
       ),
@@ -47,6 +48,7 @@ export function CenterConfiguration({
       ),
       api<Staff[]>(endpoint + "/identity/staff/configuration"),
       api<Catalog>(endpoint + "/education/catalog?configuration=true"),
+      api<RoleOption[]>(endpoint + "/identity/roles/configuration"),
     ]);
     setData({
       people: { ...people, students: [], enrollments: [] },
@@ -60,6 +62,7 @@ export function CenterConfiguration({
       },
       staff,
       catalog,
+      roles,
     });
     setError("");
   }, [endpoint]);
@@ -128,7 +131,7 @@ export function CenterConfiguration({
       {editUnitKinds && <UnitKindsDialog c={c} close={() => setEditUnitKinds(false)}
         saved={(unitKinds) => setData((current) => current && { ...current, people: { ...current.people, unitKinds } })} />}
       {tab === "groups" && <Groups c={c} configuration />}
-      {tab === "staff" && <StaffPage c={c} />}
+      {tab === "staff" && <StaffPage c={c} assignableRoles={data.roles} />}
       {tab === "duties" && <StaffDuty c={c} configuration />}
       {tab === "contests" && <Contests c={c} configuration />}
       {notice && <Toast>{notice}</Toast>}

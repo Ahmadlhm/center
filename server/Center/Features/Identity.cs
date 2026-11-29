@@ -40,9 +40,16 @@ public static class Identity
         {
             if (!data.Accounts.Any(x => x.Platform))
             {
-                if (demo) data.Accounts.Add(new(Guid.NewGuid(), "إدارة المنصة", "platform@demo.local", Password("Demo-Platform-2026!", platform: true), true));
+                if (demo) data.Accounts.Add(new(Guid.NewGuid(), "admin", "platform@demo.local", Password("Demo-Platform-2026!", platform: true), true));
                 else if (!string.IsNullOrWhiteSpace(email) && !string.IsNullOrEmpty(password))
-                    data.Accounts.Add(new(Guid.NewGuid(), "إدارة المنصة", Rules.OriginalEmail(email), Password(password, platform: true), Platform: true, MustChangePassword: true));
+                    data.Accounts.Add(new(Guid.NewGuid(), "admin", Rules.OriginalEmail(email), Password(password, platform: true), Platform: true, MustChangePassword: true));
+            }
+            foreach (var account in data.Accounts.Where(x => x.Platform && x.Name != "admin" &&
+                (string.Equals(x.Email, demo ? "platform@demo.local" : "admin@centers.men", StringComparison.OrdinalIgnoreCase) ||
+                 x.Name.All(ch => ch == '?' || ch == '\uFFFD' || char.IsWhiteSpace(ch)))).ToArray())
+            {
+                data.Accounts.Upsert(x => x.Id == account.Id, account with { Name = "admin" });
+                data.Audit.Add(new(DateTimeOffset.UtcNow, Guid.Empty, "platform.account.rename", account.Id.ToString()));
             }
             if (demo && !data.Centers.Any(x => x.Id == DemoCenter))
             {
@@ -104,13 +111,14 @@ public static class Identity
         var membership = data.Memberships.Find(x => x.Account == account.Id && x.Center == input.Center && x.Active);
         var info = data.Centers.Find(x => x.Id == input.Center && x.Active);
         RequireReady(store, account, data, input.Token);
+        var grants = membership is null ? [] : Permissions.Grants(data, membership.Roles);
         if (input.Configuration)
         {
-            Rules.Require(info != null && (account.Platform || membership?.Roles.Contains("center-config") == true), "تعديل إعدادات المركز من صلاحيات مدير منصته.", 403);
+            Rules.Require(info != null && (account.Platform || grants.Contains("center-config")), "تعديل إعدادات المركز من صلاحيات مدير منصته.", 403);
             return new(new(account.Id, account.Name, account.Platform, input.Center, ["admin"], []), info!);
         }
         Rules.Require(membership is not null && info is not null, "ليس لديك صلاحية في هذا المركز.", 403);
-        return new(new(account.Id, account.Name, account.Platform, input.Center, membership!.Roles, membership.Units), info!);
+        return new(new(account.Id, account.Name, account.Platform, input.Center, grants, membership!.Units), info!);
     }
     private static bool NeedsMfa(State store, Account account, Session? session) =>
         store.RequireMfa && account.Platform && session?.Authenticator != PlatformAuthenticator.Verified;
@@ -148,6 +156,7 @@ public static class Identity
         app.MapPost("/internal/staff", (StaffLookup input, State store) => Staff(store, input.Center));
         var g = app.MapGroup("/api/auth");
         Passwords.Map(g);
+        Permissions.Map(g);
         Catalog.Map(app);
         PlatformAuthenticator.Map(g);
         g.MapGet("/info", (IConfiguration config) => new { demo = config.GetValue<bool>("CENTER_DEMO") });
@@ -198,7 +207,8 @@ public static class Identity
                 centers = from m in data.Memberships
                           join c in data.Centers on m.Center equals c.Id
                           where m.Account == account.Id && m.Active && c.Active
-                          select new { c.Id, c.Name, c.TimeZone, c.Logo, c.MapUrl, m.Roles, m.Units }
+                          select new { c.Id, c.Name, c.TimeZone, c.Logo, c.MapUrl, m.Units,
+                              roles = Permissions.Grants(data, m.Roles), roleNames = Permissions.Names(data, m.Roles) }
             };
         });
         g.MapPost("/logout", async (HttpContext context, State store) =>
@@ -333,20 +343,28 @@ public static class Identity
             var data = await store.Read<IdentityData>(Module.Identity, Guid.Empty);
             var shared = data.Memberships.Where(m => m.Center != center).Select(m => m.Account).ToHashSet();
             var emails = data.Accounts.ToDictionary(a => a.Id, a => a.Email);
-            return Staff(data, center, includeArchived: false).Select(s => new { s.Id, s.Name, s.Roles, s.Units, s.Active,
+            return Staff(data, center, includeArchived: false).Select(s => new { s.Id, s.Name, s.Roles, s.AssignedRoles, s.RoleNames, s.Units, s.Active,
                 email = emails[s.Id],
                 accountManageable = actor.Platform || (!s.Roles.Contains("center-config") && !shared.Contains(s.Id)) });
         });
-        c.MapPost("/staff/invite", async (Guid center, StaffInvite input, State store, HttpContext context) =>
+        c.MapGet("/roles/configuration", async (Guid center, State store, HttpContext context) =>
         {
             var (actor, _) = await Context(store, context, center, configuration: true);
-            ValidateRoles(actor, input.Roles);
+            return Permissions.Assignable(await store.Read<IdentityData>(Module.Identity, Guid.Empty), actor);
+        });
+        c.MapPost("/staff/invite", async (Guid center, StaffInvite input, State store, HttpContext context) =>
+        {
+            await Context(store, context, center, configuration: true);
+            var token = SessionToken(context);
             var people = await store.Read<PeopleData>(Module.People, center);
             Rules.Require(input.Units.All(id => people.Units.Any(u => u.Id == id && u.Active)), "اختر وحدات المركز الصحيحة.");
             return await store.Change<IdentityData, Passwords.Provisioned>(Module.Identity, Guid.Empty, data =>
             {
+                var (actor, _) = Resolve(store, new(center, token, Configuration: true), Current(data, token), data);
+                Permissions.ValidateAssignment(data, actor, input.Roles);
                 var email = Rules.OriginalEmail(input.Email);
-                Rules.Require(actor.Platform || !data.Invites.Any(i => i.Center == center && i.Email == email && i.Roles.Contains("center-config") && i.Expires > DateTimeOffset.UtcNow), "يتولى المدير العام إدارة هذه الدعوة.", 403);
+                Rules.Require(actor.Platform || !data.Invites.Any(i => i.Center == center && i.Email == email &&
+                    Permissions.Grants(data, i.Roles).Contains("center-config") && i.Expires > DateTimeOffset.UtcNow), "يتولى المدير العام إدارة هذه الدعوة.", 403);
                 var result = Passwords.Issue(data, Rules.Required(input.Name), email, center, input.Roles, input.Units);
                 data.Audit.Log(actor, "staff.provision", center);
                 return result;
@@ -354,9 +372,10 @@ public static class Identity
         });
         c.MapPost("/staff/{id:guid}/temporary", async (Guid center, Guid id, State store, HttpContext context) =>
         {
-            var (actor, _) = await Context(store, context, center, configuration: true);
+            var token = SessionToken(context);
             return await store.Change<IdentityData, Passwords.Provisioned>(Module.Identity, Guid.Empty, data =>
             {
+                var (actor, _) = Resolve(store, new(center, token, Configuration: true), Current(data, token), data);
                 GuardAccount(data, actor, center, id);
                 var result = Passwords.Reissue(data, center, id);
                 data.Audit.Log(actor, "staff.password.temporary", id);
@@ -365,9 +384,10 @@ public static class Identity
         });
         c.MapDelete("/staff/{id:guid}/passkeys", async (Guid center, Guid id, State store, HttpContext context) =>
         {
-            var (actor, _) = await Context(store, context, center, configuration: true);
+            var token = SessionToken(context);
             await store.Change<IdentityData, bool>(Module.Identity, Guid.Empty, data =>
             {
+                var (actor, _) = Resolve(store, new(center, token, Configuration: true), Current(data, token), data);
                 Rules.Require(data.Accounts.Any(x => x.Id == id && !x.Platform) &&
                     data.Memberships.Any(x => x.Account == id && x.Center == center && x.Active), "الحساب خارج المركز.", 403);
                 GuardAccount(data, actor, center, id);
@@ -384,24 +404,26 @@ public static class Identity
         c.MapPut("/staff/{id:guid}", async (Guid center, Guid id, StaffEdit input, State store, HttpContext context) =>
         {
             var (actor, _) = await Context(store, context, center, configuration: true);
-            ValidateRoles(actor, input.Roles);
+            var token = SessionToken(context);
             Rules.Require(id != actor.Id, "يتولى مدير آخر تعديل عضويتك.");
             var people = await store.Read<PeopleData>(Module.People, center);
             Rules.Require(input.Units.All(id => people.Units.Any(u => u.Id == id && u.Active)), "اختر وحدات المركز الصحيحة.");
             return await store.Change<IdentityData, Membership>(Module.Identity, Guid.Empty, data =>
             {
+                var (current, _) = Resolve(store, new(center, token, Configuration: true), Current(data, token), data);
+                Permissions.ValidateAssignment(data, current, input.Roles);
                 var entry = Rules.Found(data.Memberships.Find(x => x.Account == id && x.Center == center && !x.Archived));
                 var account = Rules.Found(data.Accounts.Find(x => x.Id == id));
-                GuardMembership(data, actor, center, id);
+                GuardMembership(data, current, center, id);
                 if (input.Name != null && input.Name != account.Name)
                 {
-                    GuardAccount(data, actor, center, id);
+                    GuardAccount(data, current, center, id);
                     data.Accounts.Upsert(x => x.Id == id, account with { Name = Rules.Required(input.Name) });
                 }
                 data.Invites.RemoveAll(i => i.Center == center && i.Email == account.Email);
                 var updated = entry with { Roles = input.Roles, Units = input.Units, Active = input.Active };
                 data.Memberships.Upsert(x => x == entry, updated);
-                data.Audit.Log(actor, "staff.update", id);
+                data.Audit.Log(current, "staff.update", id);
                 return updated;
             });
         });
@@ -492,14 +514,9 @@ public static class Identity
         Rules.Require(!data.Memberships.Any(m => m.Center == center && !m.Archived && data.Accounts.Any(a => a.Id == m.Account && a.Email == email)),
             "يوجد حساب بهذا البريد في المركز. يمكنك تعديل عضويته من الحسابات والصلاحيات.");
     }
-    private static void ValidateRoles(Actor actor, string[] roles)
-    {
-        Rules.Require(roles.Length > 0 && roles.All(x => x is "teacher" or "manager" or "admin" or "center-config"), "اختر صلاحية صحيحة.");
-        Rules.Require(actor.Platform || !roles.Contains("center-config"), "يعيّن المدير العام مدير منصة المركز.", 403);
-    }
     private static void GuardMembership(IdentityData data, Actor actor, Guid center, Guid id) =>
         Rules.Require(actor.Platform || (!data.Accounts.Any(a => a.Id == id && a.Platform) &&
-            !data.Memberships.Any(m => m.Account == id && m.Center == center && m.Roles.Contains("center-config"))), "يتولى المدير العام إدارة هذا الحساب.", 403);
+            !data.Memberships.Any(m => m.Account == id && m.Center == center && Permissions.Grants(data, m.Roles).Contains("center-config"))), "يتولى المدير العام إدارة هذا الحساب.", 403);
     private static void GuardAccount(IdentityData data, Actor actor, Guid center, Guid id)
     {
         GuardMembership(data, actor, center, id);
@@ -514,9 +531,10 @@ public static class Identity
         (from m in data.Memberships
          join a in data.Accounts on m.Account equals a.Id
          where m.Center == center && (includeArchived || !m.Archived)
-         select new StaffView(a.Id, a.Name, m.Roles, m.Units, a.Active && m.Active)).ToArray();
+         select new StaffView(a.Id, a.Name, Permissions.Grants(data, m.Roles), m.Units, a.Active && m.Active, m.Roles,
+             Permissions.Names(data, m.Roles))).ToArray();
     public record StaffLookup(Guid Center);
-    public record StaffView(Guid Id, string Name, string[] Roles, Guid[] Units, bool Active);
+    public record StaffView(Guid Id, string Name, string[] Roles, Guid[] Units, bool Active, string[] AssignedRoles, string[] RoleNames);
     public record Login(string Email, string Password, string? Portal = null, Guid? Center = null);
     internal static bool MatchesPortal(Account account, string portal) =>
         portal == (account.Platform ? "platform" : "center");
