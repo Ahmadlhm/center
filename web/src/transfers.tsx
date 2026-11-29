@@ -149,7 +149,7 @@ export function Reports({ c }: { c: Context }) {
                   : []),
                 { value: "courses", name: "الدورات" },
                 { value: "recitation", name: "دورات التلاوة" },
-                { value: "competitions", name: "المسابقة السنوية" },
+                { value: "competitions", name: "المسابقات" },
               ]}
               value={type}
               onChange={changeType}

@@ -823,8 +823,8 @@ export function Contests({
   return (
     <>
       <PageHead
-        title="المسابقة السنوية"
-        desc={configuration ? "مواعيد المسابقات وقواعدها وقوالب فئاتها." : "الفئات والمشاركون ونتائج المسابقات القرآنية."}
+        title="المسابقات"
+        desc={configuration ? "مواعيد المسابقات وقواعدها وفئاتها." : "الفئات والمشاركون ونتائج المسابقات القرآنية."}
       >
         {configuration && (
           <Add onClick={() => setForm("new")}>إضافة مسابقة</Add>
@@ -928,7 +928,7 @@ export function Contests({
         </>
       ) : (
         <div className="card">
-          <Empty title="أضف أول مسابقة سنوية" />
+          <Empty title={configuration ? "أضف أول مسابقة" : "لا توجد مسابقات بعد"} />
         </div>
       )}
       {(form === "new" || form === "edit") && (
@@ -1027,17 +1027,12 @@ function ContestForm({
     minAge: null,
     maxAge: null,
   });
-  const [rows, setRows] = useState<Category[]>(
-    contest?.categories ??
-      (c.catalog.contestLevels.length
-        ? c.catalog.contestLevels.map((x) => ({ ...x, id: uid(), unit: null }))
-        : [fresh()]),
-  );
+  const [rows, setRows] = useState<Category[]>(() => contest?.categories ?? [fresh()]);
   const set = (id: string, patch: Partial<Category>) =>
     setRows(rows.map((x) => (x.id === id ? { ...x, ...patch } : x)));
   return (
     <Dialog
-      title={contest ? "تعديل المسابقة" : "إضافة مسابقة سنوية"}
+      title={contest ? "تعديل المسابقة" : "إضافة مسابقة"}
       close={close}
       wide
       submit={async (fdata) => {

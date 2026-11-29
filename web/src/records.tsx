@@ -283,7 +283,7 @@ export function Documents({
     <div className="card">
       <CardHead
         title={group ? "مجلد الشعبة" : "شهادات الطالب"}
-        desc="شهادات التلاوة والمسابقة السنوية"
+        desc="شهادات التلاوة والمسابقات"
       >
         {canUpload && (
           <Button
@@ -320,7 +320,7 @@ export function Documents({
                 <small className="subline">{r.name}</small>
               </td>
               <td>
-                {r.category === "recitation" ? "التلاوة" : "المسابقة السنوية"}
+                {r.category === "recitation" ? "التلاوة" : "المسابقات"}
               </td>
               <td>{group ? studentOf(c, r.student) : groupOf(c, r.group)}</td>
               <td>{date(r.uploadedAt.slice(0, 10))}</td>
@@ -384,7 +384,7 @@ export function Documents({
             </Field>
             <Field label="نوع الشهادة">
               <Select name="category" defaultValue="recitation"
-                options={[{ value: "recitation", name: "التلاوة" }, { value: "competition", name: "المسابقة السنوية" }]}
+                options={[{ value: "recitation", name: "التلاوة" }, { value: "competition", name: "المسابقات" }]}
               />
             </Field>
             {student ? (
@@ -438,7 +438,7 @@ export function Documents({
           </Field>
           <Field label="نوع الشهادة">
             <Select name="category" defaultValue={link.category}
-              options={[{ value: "recitation", name: "التلاوة" }, { value: "competition", name: "المسابقة السنوية" }]}
+              options={[{ value: "recitation", name: "التلاوة" }, { value: "competition", name: "المسابقات" }]}
             />
           </Field>
           <Field label="الطالب المرتبط">

@@ -96,7 +96,7 @@ export function CenterConfiguration({
           { value: "groups", name: "الشعب" },
           { value: "staff", name: "الحسابات والصلاحيات" },
           { value: "duties", name: "إعدادات دوام الموظفين" },
-          { value: "contests", name: "المسابقة السنوية" },
+          { value: "contests", name: "المسابقات" },
         ]}
       />
       {error && <ErrorBox>{error}</ErrorBox>}
@@ -130,13 +130,7 @@ export function CenterConfiguration({
       {tab === "groups" && <Groups c={c} configuration />}
       {tab === "staff" && <StaffPage c={c} />}
       {tab === "duties" && <StaffDuty c={c} configuration />}
-      {tab === "contests" && (
-        <>
-          <Contests c={c} configuration />
-          <CatalogEditor catalog={data.catalog} centerId={center.id} contestOnly
-            saved={(catalog) => setData((current) => current && { ...current, catalog })} />
-        </>
-      )}
+      {tab === "contests" && <Contests c={c} configuration />}
       {notice && <Toast>{notice}</Toast>}
     </>
   );

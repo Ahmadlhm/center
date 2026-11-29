@@ -201,7 +201,7 @@ public static class Transfers
             }
             else if (kind == "competitions")
             {
-                title = "المسابقة السنوية";
+                title = "المسابقات";
                 columns = ["المسابقة", "التاريخ", "الفئة", "الطالب", "الدرجة", "المركز"];
                 foreach (var contest in education.Competitions.Where(x => x.Date >= start && x.Date <= end && (competition is null || x.Id == competition)))
                     foreach (var entry in education.Entries.Where(x => x.Competition == contest.Id && People.CanSeeStudent(actor, people, x.Student, today) &&

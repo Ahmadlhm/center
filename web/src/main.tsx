@@ -112,7 +112,7 @@ const sections = [
     items: [
       { key: "courses", name: "الدورات", icon: BookOpen },
       { key: "recitation", name: "دورات التلاوة", icon: GraduationCap },
-      { key: "contests", name: "المسابقة السنوية", icon: Trophy },
+      { key: "contests", name: "المسابقات", icon: Trophy },
     ],
   },
   {

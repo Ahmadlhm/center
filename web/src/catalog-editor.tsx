@@ -6,7 +6,6 @@ import {
   Button,
   CardHead,
   Checks,
-  Empty,
   ErrorBox,
   Field,
   Select,
@@ -21,22 +20,20 @@ export function CatalogEditor({
   centerId,
   unitTypes,
   saved,
-  contestOnly = false,
 }: {
   catalog: Catalog;
   centerId?: string;
   unitTypes?: ReactNode;
   saved: (next: Catalog) => void;
-  contestOnly?: boolean;
 }) {
   const [draft, setDraft] = useState(catalog);
-  const [tab, setTab] = useState(contestOnly ? "contest" : "levels");
+  const [tab, setTab] = useState("levels");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   function change<
     K extends Exclude<
       keyof Catalog,
-      "version" | "mushaf" | "surahs" | "juz" | "pages"
+      "version" | "mushaf" | "surahs" | "juz" | "pages" | "contestLevels"
     >,
   >(key: K, value: Catalog[K]) {
     setDraft((d) => ({ ...d, [key]: value }));
@@ -72,7 +69,7 @@ export function CatalogEditor({
   return (
     <>
       <section className="card">
-        <CardHead title={contestOnly ? "إعدادات فئات المسابقة" : centerId ? "كتالوج المركز" : "كتالوج المنصة"} desc={"نسخة " + draft.version}>
+        <CardHead title={centerId ? "كتالوج المركز" : "كتالوج المنصة"} desc={"نسخة " + draft.version}>
           <div className="actions">
             {dirty && (
               <Button
@@ -86,13 +83,13 @@ export function CatalogEditor({
               </Button>
             )}
             <Button disabled={!dirty || busy} onClick={() => void save()}>
-              {contestOnly ? "حفظ الفئات" : "حفظ الكتالوج"}
+              حفظ الكتالوج
             </Button>
           </div>
         </CardHead>
       </section>
       {error && <ErrorBox>{error}</ErrorBox>}
-      {!contestOnly && <Tabs
+      <Tabs
         value={tab}
         onChange={setTab}
         items={[
@@ -101,11 +98,10 @@ export function CatalogEditor({
           { value: "surahs", name: "السور والآيات" },
           { value: "juz", name: "الأجزاء" },
           { value: "pages", name: "صفحات المصحف" },
-          ...(!centerId ? [{ value: "contest", name: "قوالب المسابقة الافتراضية" }] : []),
           { value: "units", name: "أنواع الوحدات" },
           { value: "meetings", name: "أنواع اللقاءات" },
         ]}
-      />}
+      />
       {tab === "levels" && (
         <section className="card panel">
           <CardHead title="مستويات التلاوة">
@@ -275,89 +271,6 @@ export function CatalogEditor({
       {tab === "surahs" && <SurahTable catalog={catalog} />}
       {(tab === "juz" || tab === "pages") && (
         <PartitionTable key={tab} catalog={catalog} subject={tab} />
-      )}
-      {tab === "contest" && (
-        <section className="card">
-          <CardHead title="قوالب فئات المسابقة السنوية">
-            <Add
-              onClick={() =>
-                change("contestLevels", [
-                  ...draft.contestLevels,
-                  { id: uid(), name: "", minAge: null, maxAge: null },
-                ])
-              }
-            >
-              إضافة مستوى
-            </Add>
-          </CardHead>
-          {draft.contestLevels.length ? (
-            <Table
-              headers={["الفئة", "الحد الأدنى للعمر", "الحد الأعلى للعمر", ""]}
-            >
-              {draft.contestLevels.map((row) => {
-                const patch = (p: Partial<typeof row>) =>
-                  change(
-                    "contestLevels",
-                    draft.contestLevels.map((x) =>
-                      x.id === row.id ? { ...x, ...p } : x,
-                    ),
-                  );
-                return (
-                  <tr key={row.id}>
-                    <td>
-                      <input
-                        aria-label="اسم الفئة"
-                        value={row.name}
-                        onChange={(e) => patch({ name: e.target.value })}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        aria-label="أقل عمر"
-                        type="number"
-                        min="0"
-                        value={row.minAge ?? ""}
-                        onChange={(e) =>
-                          patch({
-                            minAge: e.target.value ? +e.target.value : null,
-                          })
-                        }
-                      />
-                    </td>
-                    <td>
-                      <input
-                        aria-label="أعلى عمر"
-                        type="number"
-                        min="0"
-                        value={row.maxAge ?? ""}
-                        onChange={(e) =>
-                          patch({
-                            maxAge: e.target.value ? +e.target.value : null,
-                          })
-                        }
-                      />
-                    </td>
-                    <td>
-                      <Button
-                        kind="outline"
-                        onClick={() =>
-                          change(
-                            "contestLevels",
-                            draft.contestLevels.filter((x) => x.id !== row.id),
-                          )
-                        }
-                      >
-                        إزالة
-                      </Button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </Table>
-          ) : (
-            <Empty />
-          )}
-        </section>
       )}
       {tab === "units" && (unitTypes ?? (
         <section className="card panel">
