@@ -74,14 +74,19 @@ export function Setup({
               title="الهيكل التنظيمي"
               desc="أضف وحدات رئيسية أو فرعية. يمكنك أيضًا إنشاء شعب مباشرة في المركز."
             >
-              <Add
-                onClick={() => {
-                  setUnit(undefined);
-                  setModal("unit");
-                }}
-              >
-                إضافة وحدة
-              </Add>
+              <div className="actions">
+                <Button kind="outline" onClick={() => setModal("unit-kinds")}>
+                  تسميات الوحدات
+                </Button>
+                <Add
+                  onClick={() => {
+                    setUnit(undefined);
+                    setModal("unit");
+                  }}
+                >
+                  إضافة وحدة
+                </Add>
+              </div>
             </CardHead>
             {c.people.units.length ? (
               <Table headers={["الوحدة", "التصنيف", "الحالة", ""]}>
@@ -294,6 +299,31 @@ export function Setup({
       {modal === "unit" && (
         <UnitForm c={c} item={unit} close={() => setModal("")} />
       )}
+      {modal === "unit-kinds" && (
+        <Dialog
+          title="تسميات وحدات المركز"
+          close={() => setModal("")}
+          submit={async (form) => {
+            const kinds = val(form, "kinds")
+              .split(/\r?\n/)
+              .map((kind) => kind.trim())
+              .filter(Boolean);
+            await api(f(c, "/people/unit-kinds"), "PUT", { kinds });
+            await c.refresh();
+            c.notify("حُفظت تسميات وحدات المركز");
+          }}
+        >
+          <Field label="التسميات المتاحة">
+            <textarea
+              name="kinds"
+              rows={6}
+              defaultValue={(c.people.unitKinds ?? c.catalog.unitKinds).join("\n")}
+              required
+            />
+          </Field>
+          <p>اكتب كل تسمية في سطر. لتغيير تسمية وحدة مسجّلة، افتح «تعديل» بجانبها.</p>
+        </Dialog>
+      )}
       {modal === "period" && (
         <Dialog
           title={period ? "تعديل الفترة" : "إضافة فترة"}
@@ -425,7 +455,7 @@ function UnitForm({
   close: () => void;
 }) {
   const [parent, setParent] = useState(item?.parent ?? "");
-  const kinds = c.catalog.unitKinds;
+  const kinds = c.people.unitKinds ?? c.catalog.unitKinds;
   const initialKind = item?.kind ?? kinds[0] ?? "";
   const [kind, setKind] = useState(initialKind);
   const [customKind, setCustomKind] = useState(!kinds.includes(initialKind));

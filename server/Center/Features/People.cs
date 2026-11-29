@@ -31,7 +31,21 @@ public static class People
             var (_, info) = await Identity.Context(store, http, center, configuration: true);
             var data = await store.Read<PeopleData>(Module.People, center);
             var today = Rules.Today(info.TimeZone);
-            return new { data.Units, data.Groups, data.Periods, data.Rules, rule = data.At(today), data.Policies, today };
+            return new { data.Units, data.UnitKinds, data.Groups, data.Periods, data.Rules, rule = data.At(today), data.Policies, today };
+        });
+        g.MapPut("/unit-kinds", async (Guid center, UnitKindsInput input, State store, HttpContext http) =>
+        {
+            var (actor, _) = await Identity.Context(store, http, center, configuration: true);
+            Rules.Require(input.Kinds is { Length: > 0 and <= 100 }, "أدخل من تسمية واحدة إلى ١٠٠ تسمية للوحدات.");
+            var kinds = input.Kinds.Select(kind => Rules.Required(kind, 50)).ToArray();
+            Rules.Require(kinds.Distinct().Count() == kinds.Length, "أدخل كل تسمية مرة واحدة.");
+            await store.Change<PeopleData, bool>(Module.People, center, data =>
+            {
+                data.UnitKinds = kinds;
+                data.Audit.Log(actor, "unit.kinds.save", center);
+                return true;
+            });
+            return Results.NoContent();
         });
         g.MapPut("/units/{id:guid}", async (Guid center, Guid id, UnitInput input, State store, HttpContext http) =>
         {
@@ -206,6 +220,7 @@ public static class People
         data.Audit.Log(input.Actor, "students.import", input.Batch);
         return ids;
     });
+    public record UnitKindsInput(string[] Kinds);
     public record UnitInput(string Name, string Kind, Guid? Parent, bool Active = true);
     public record PeriodInput(string Name, DateOnly Start, DateOnly End);
     public record GroupInput(string Name, Guid? Unit, Guid Teacher, Guid? Period, DateOnly Start, DateOnly? End, DayOfWeek[] Days, TimeOnly From, TimeOnly To, DateOnly? Effective);

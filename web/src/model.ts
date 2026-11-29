@@ -55,6 +55,7 @@ export function latestRulesByDate(rules: Rule[]) {
     .sort((a, b) => b.effective.localeCompare(a.effective));
 }
 export type People = {
+  unitKinds?: string[] | null;
   units: Unit[];
   groups: Group[];
   students: Student[];
