@@ -21,6 +21,7 @@ import {
   message,
   uid,
   type Context,
+  type Group,
   type Mark,
   type Span,
   type Student,
@@ -45,6 +46,10 @@ import {
 } from "./ui";
 import { admin, editGroup, f, Summary } from "./learning";
 import { Documents } from "./records";
+export const canRegisterStudent = (c: Context, group: Group) =>
+  group.start <= c.people.today && (!group.end || c.people.today < group.end) &&
+  (admin(c) || (c.center.roles.includes("teacher") && group.teacher === c.user.id));
+
 export function Students({ c }: { c: Context }) {
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState("");
@@ -65,13 +70,13 @@ export function Students({ c }: { c: Context }) {
     <>
       <PageHead title="الطلاب" desc="ملفات الطلاب وتسجيلاتهم وإنجازاتهم.">
         {admin(c) && (
-          <>
-            <Button kind="outline" onClick={() => go("import")}>
-              <FileUp size={17} />
-              استيراد كشف
-            </Button>
-            <Add onClick={() => setModal(true)}>إضافة طالب</Add>
-          </>
+          <Button kind="outline" onClick={() => go("import")}>
+            <FileUp size={17} />
+            استيراد كشف
+          </Button>
+        )}
+        {(admin(c) || c.people.groups.some((item) => canRegisterStudent(c, item))) && (
+          <Add onClick={() => setModal(true)}>إضافة طالب</Add>
         )}
       </PageHead>
       <div className="toolbar">
@@ -160,22 +165,30 @@ export function Students({ c }: { c: Context }) {
           <Empty title="لا يوجد طلاب مطابقون" />
         )}
       </div>
-      {modal && <StudentForm c={c} close={() => setModal(false)} />}
+      {modal && <StudentForm c={c} preferredGroup={group} close={() => setModal(false)} />}
     </>
   );
 }
-function StudentForm({
+export function StudentForm({
   c,
   student,
+  preferredGroup,
+  fromGroup = false,
   close,
 }: {
   c: Context;
   student?: Student;
+  preferredGroup?: string;
+  fromGroup?: boolean;
   close: () => void;
 }) {
   const [baseline, setBaseline] = useState<Span[]>(student?.baseline ?? []);
   const [id] = useState(() => student?.id ?? uid());
   const [suggestion, setSuggestion] = useState("");
+  const register = !student && (fromGroup || !admin(c));
+  const groups = options(c.people.groups.filter((group) => canRegisterStudent(c, group)));
+  const [group, setGroup] = useState(() =>
+    groups.find((item) => item.value === preferredGroup)?.value ?? (groups.length === 1 ? groups[0].value : ""));
   const people = f(c, "/people/students/");
   useEffect(() => {
     if (!student)
@@ -188,13 +201,18 @@ function StudentForm({
       title={student ? "تعديل بيانات الطالب" : "إضافة طالب"}
       close={close}
       submit={async (form) => {
-        await api(f(c, "/people/students/" + id), "PUT", {
+        const details = {
           name: val(form, "name"),
           birth: optional(form, "birth"),
           contact: val(form, "contact"),
           estimated: optional(form, "estimated"),
           baseline,
-        });
+        };
+        if (register) {
+          await api(people + id + "/register", "POST", { group, student: details });
+        } else {
+          await api(people + id, "PUT", details);
+        }
         await c.refresh();
         c.notify("حُفظت بيانات الطالب");
         go("student/" + id);
@@ -204,6 +222,12 @@ function StudentForm({
         <Field label="اسم الطالب" wide>
           <input name="name" defaultValue={student?.name} required />
         </Field>
+        {register && (
+          <Field label="الشعبة" wide>
+            <Select aria-label="الشعبة" options={groups} placeholder="اختر شعبة"
+              value={group} onChange={setGroup} required />
+          </Field>
+        )}
         <Field label="رقم الطالب">
           <input
             name="number"

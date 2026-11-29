@@ -41,8 +41,8 @@ try {
   ]);
   const sequence = peoplePath + "/students/next-number";
   await call(anonymous, "GET", sequence, undefined, 401);
-  await call(teacher, "GET", sequence, undefined, 403);
   const next = BigInt((await call(admin, "GET", sequence)).number);
+  assert.equal((await call(teacher, "GET", sequence)).number, String(next));
   const first = randomUUID();
   const second = randomUUID();
   const firstPath = peoplePath + "/students/" + first;
@@ -222,8 +222,50 @@ try {
   );
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
+
+  const teacherId = (await call(teacher, "GET", auth + "/me")).id;
+  const own = people.groups.find(g => g.teacher === teacherId && g.start <= people.today && (!g.end || people.today < g.end));
+  const other = people.groups.find(g => g.teacher !== teacherId && g.start <= people.today && (!g.end || people.today < g.end));
+  assert(own && other);
+  const teacherStudentId = randomUUID();
+  const register = peoplePath + "/students/" + teacherStudentId + "/register";
+  const registration = { group: own.id, student: { name: marker + " من المعلم", baseline } };
+  await call(teacher, "POST", register, { ...registration, group: other.id }, 403);
+  await call(teacher, "POST", register, { ...registration, student: { name: marker, birth: "2100-01-01" } }, 400);
+  const registered = await call(teacher, "POST", register, registration);
+  assert.equal(registered.number, String(next + 52n));
+  assert.deepEqual(await call(teacher, "POST", register, registration), registered);
+  assert.equal((await call(teacher, "GET", sequence)).number, String(next + 53n));
+  await call(teacher, "PUT", peoplePath + "/students/" + teacherStudentId, { name: marker }, 403);
+  await call(teacher, "POST", peoplePath + "/students/" + teacherStudentId + "/enrollment", {
+    group: other.id, closeGroup: own.id, start: people.today,
+  }, 403);
+  const teacherProfile = await call(teacher, "GET", education + "/students/" + teacherStudentId);
+  assert.equal(teacherProfile.enrollments.length, 1);
+  assert.equal(teacherProfile.enrollments[0].group, own.id);
+
+  const teacherContext = await browser.newContext({ baseURL: origin, storageState: await teacher.storageState(),
+    viewport: { width: 390, height: 844 } });
+  const teacherPage = await teacherContext.newPage();
+  await teacherPage.goto("/c/e751f402-dbd9-449f-9d01-40b525f06c29#students");
+  await teacherPage.getByRole("button", { name: "إضافة طالب", exact: true }).click();
+  const createStudent = teacherPage.getByRole("dialog", { name: "إضافة طالب", exact: true });
+  await createStudent.getByRole("combobox", { name: "الشعبة", exact: true }).click();
+  assert.equal(await teacherPage.getByRole("option", { name: other.name, exact: true }).count(), 0);
+  await teacherPage.getByRole("option", { name: own.name, exact: true }).click();
+  await createStudent.getByRole("button", { name: "إلغاء", exact: true }).click();
+  await teacherPage.goto("/c/e751f402-dbd9-449f-9d01-40b525f06c29#group/" + own.id);
+  await teacherPage.getByRole("button", { name: "إضافة طالب", exact: true }).click();
+  assert.match(await createStudent.getByRole("combobox", { name: "الشعبة", exact: true }).innerText(), new RegExp(own.name));
+  const uiStudent = marker + " من صفحة الشعبة";
+  await createStudent.getByLabel("اسم الطالب", { exact: true }).fill(uiStudent);
+  await createStudent.getByRole("button", { name: "حفظ", exact: true }).click();
+  await teacherPage.getByRole("heading", { name: uiStudent, exact: true }).waitFor();
+  const added = await call(teacher, "GET", peoplePath);
+  const addedStudent = added.students.find(student => student.name === uiStudent);
+  assert(added.enrollments.some(row => row.student === addedStudent.id && row.group === own.id));
   console.log(
-    "PASS: student sequence concurrency, import retry, enrollment transfer, Juz and page completion, report totals and file cancellation.",
+    "PASS: student numbering, import retry, enrollment transfer, memorization reports, file cancellation, and teacher registration scope.",
   );
 } finally {
   await browser?.close();
