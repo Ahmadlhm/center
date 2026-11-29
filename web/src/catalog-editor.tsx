@@ -350,7 +350,7 @@ export function CatalogEditor({
       )}
       {tab === "units" && (
         <section className="card panel">
-          <Field label="أنواع الوحدات، نوع في كل سطر">
+          <Field label="تسميات الوحدات الافتراضية، كل تسمية في سطر">
             <textarea
               rows={7}
               value={draft.unitKinds.join("\n")}

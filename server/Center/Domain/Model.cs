@@ -54,6 +54,7 @@ public record Rule(DateOnly Effective, int GroupLimit, bool CountExcused, int Cl
 public record Policy(string Text, DateOnly Effective);
 public sealed class PeopleData
 {
+    public string[]? UnitKinds { get; set; }
     public List<Unit> Units { get; init; } = [];
     public List<UnitPlacement> UnitPlacements { get; init; } = [];
     public List<Period> Periods { get; init; } = [];
