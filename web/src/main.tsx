@@ -1,5 +1,6 @@
 import {
   ChangePassword,
+  minimumPasswordLength,
   TemporaryCredentials,
   type IssuedCredentials,
 } from "./passwords";
@@ -182,7 +183,7 @@ function App() {
   }
   if (!session) return null;
   if (session.mustChangePassword)
-    return <ChangePassword forced done={load} logout={logout} />;
+    return <ChangePassword forced platform={session.platform} done={load} logout={logout} />;
   if (session.platform && session.requiresMfa)
     return (
       <AuthenticatorMfa
@@ -239,6 +240,8 @@ function Auth({
   const activate = hash.startsWith("activate/");
   const forgot = hash === "forgot";
   const reset = hash.startsWith("reset/");
+  const newPassword = activate || reset;
+  const minimum = minimumPasswordLength(platform);
   const signInPage = !apply && !activate && !forgot && !reset;
   const portal = platform ? "platform" : "center";
   const loginLink = platform ? "/admin" : center ? centerPath(center.id) : "/";
@@ -332,15 +335,13 @@ function Auth({
           <p>
             {forgot
               ? "أدخل البريد المرتبط بحسابك."
-              : reset
-                ? "اختر كلمة مرور جديدة من 12 حرفًا على الأقل."
+              : newPassword
+                ? "اختر كلمة مرور جديدة من " + minimum + " خانات على الأقل."
                 : apply
                   ? "أرسل بيانات المركز لتراجعها إدارة المنصة."
-                  : activate
-                    ? "اختر كلمة مرور لحساب الموظف الخاص بك."
-                    : platform
-                      ? "أدخل بيانات حساب إدارة المنصة، ثم رمز التحقق من التطبيق."
-                      : "للمديرين والمعلّمين في المراكز المسجّلة."}
+                  : platform
+                    ? "أدخل بيانات حساب إدارة المنصة، ثم رمز التحقق من التطبيق."
+                    : "للمديرين والمعلّمين في المراكز المسجّلة."}
           </p>
           {error && <ErrorBox>{error}</ErrorBox>}
           {done ? (
@@ -375,9 +376,9 @@ function Auth({
                     name="password"
                     type="password"
                     dir="ltr"
-                    autoComplete={
-                      activate || reset ? "new-password" : "current-password"
-                    }
+                    autoComplete={newPassword ? "new-password" : "current-password"}
+                    minLength={newPassword ? minimum : undefined}
+                    maxLength={newPassword ? 128 : undefined}
                     required
                   />
                 </Field>
@@ -667,7 +668,7 @@ function Platform({
           )}
         </>
       )}
-      {tab === "account" && <ChangePassword />}
+      {tab === "account" && <ChangePassword platform />}
       {creation && (
         <Dialog
           title="إضافة مركز"

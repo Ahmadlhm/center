@@ -16,9 +16,11 @@ public static class Identity
     private static readonly PasswordHasher<string> Hasher = new();
     public static string Token() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     public static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
-    public static string Password(string value)
+    public static string Password(string value, bool platform = false)
     {
-        Rules.Require(value.Length is >= 12 and <= 128, "استخدم كلمة مرور من ١٢ إلى ١٢٨ حرفًا.");
+        var minimum = platform ? 12 : 8;
+        Rules.Require(value.Length >= minimum && value.Length <= 128,
+            platform ? "استخدم كلمة مرور من ١٢ إلى ١٢٨ خانة." : "استخدم كلمة مرور من ٨ إلى ١٢٨ خانة.");
         return Hasher.HashPassword("", value);
     }
     public static bool CheckPassword(Account account, string value) =>
@@ -38,9 +40,9 @@ public static class Identity
         {
             if (!data.Accounts.Any(x => x.Platform))
             {
-                if (demo) data.Accounts.Add(new(Guid.NewGuid(), "إدارة المنصة", "platform@demo.local", Password("Demo-Platform-2026!"), true));
+                if (demo) data.Accounts.Add(new(Guid.NewGuid(), "إدارة المنصة", "platform@demo.local", Password("Demo-Platform-2026!", platform: true), true));
                 else if (!string.IsNullOrWhiteSpace(email) && !string.IsNullOrEmpty(password))
-                    data.Accounts.Add(new(Guid.NewGuid(), "إدارة المنصة", Rules.OriginalEmail(email), Password(password), Platform: true, MustChangePassword: true));
+                    data.Accounts.Add(new(Guid.NewGuid(), "إدارة المنصة", Rules.OriginalEmail(email), Password(password, platform: true), Platform: true, MustChangePassword: true));
             }
             if (demo && !data.Centers.Any(x => x.Id == DemoCenter))
             {
