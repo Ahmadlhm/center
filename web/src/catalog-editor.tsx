@@ -21,14 +21,16 @@ export function CatalogEditor({
   centerId,
   unitTypes,
   saved,
+  contestOnly = false,
 }: {
   catalog: Catalog;
   centerId?: string;
   unitTypes?: ReactNode;
   saved: (next: Catalog) => void;
+  contestOnly?: boolean;
 }) {
   const [draft, setDraft] = useState(catalog);
-  const [tab, setTab] = useState("levels");
+  const [tab, setTab] = useState(contestOnly ? "contest" : "levels");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   function change<
@@ -70,7 +72,7 @@ export function CatalogEditor({
   return (
     <>
       <section className="card">
-        <CardHead title={centerId ? "كتالوج المركز" : "كتالوج المنصة"} desc={"نسخة " + draft.version}>
+        <CardHead title={contestOnly ? "إعدادات فئات المسابقة" : centerId ? "كتالوج المركز" : "كتالوج المنصة"} desc={"نسخة " + draft.version}>
           <div className="actions">
             {dirty && (
               <Button
@@ -84,13 +86,13 @@ export function CatalogEditor({
               </Button>
             )}
             <Button disabled={!dirty || busy} onClick={() => void save()}>
-              حفظ الكتالوج
+              {contestOnly ? "حفظ الفئات" : "حفظ الكتالوج"}
             </Button>
           </div>
         </CardHead>
       </section>
       {error && <ErrorBox>{error}</ErrorBox>}
-      <Tabs
+      {!contestOnly && <Tabs
         value={tab}
         onChange={setTab}
         items={[
@@ -99,11 +101,11 @@ export function CatalogEditor({
           { value: "surahs", name: "السور والآيات" },
           { value: "juz", name: "الأجزاء" },
           { value: "pages", name: "صفحات المصحف" },
-          { value: "contest", name: "مستويات المسابقة" },
+          ...(!centerId ? [{ value: "contest", name: "قوالب المسابقة الافتراضية" }] : []),
           { value: "units", name: "أنواع الوحدات" },
           { value: "meetings", name: "أنواع اللقاءات" },
         ]}
-      />
+      />}
       {tab === "levels" && (
         <section className="card panel">
           <CardHead title="مستويات التلاوة">
@@ -376,6 +378,7 @@ export function CatalogEditor({
                 title={
                   key === "groupTypes" ? "لقاءات الشعب" : "لقاءات دورات التلاوة"
                 }
+                desc="احفظ الكتالوج لتطبيق التعديلات. حذف النوع يمنع جدولة لقاءات جديدة به ويحفظ تعريفه في اللقاءات السابقة."
               >
                 <Add
                   onClick={() =>
@@ -392,9 +395,10 @@ export function CatalogEditor({
                 headers={[
                   "نوع اللقاء",
                   ...(key === "groupTypes" ? ["درس مطلوب", "تسميع مطلوب"] : []),
+                  "",
                 ]}
               >
-                {draft[key].map((row) => {
+                {draft[key].filter((row) => row.active !== false).map((row) => {
                   const patch = (p: Partial<typeof row>) =>
                     change(
                       key,
@@ -435,6 +439,17 @@ export function CatalogEditor({
                           </td>
                         </>
                       )}
+                      <td>
+                        <Button
+                          kind="outline"
+                          disabled={draft[key].filter((type) => type.active !== false).length === 1}
+                          onClick={() => catalog[key].some((type) => type.key === row.key)
+                            ? patch({ active: false })
+                            : change(key, draft[key].filter((type) => type.key !== row.key))}
+                        >
+                          حذف
+                        </Button>
+                      </td>
                     </tr>
                   );
                 })}

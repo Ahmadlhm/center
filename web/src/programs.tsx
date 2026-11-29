@@ -46,7 +46,7 @@ import {
   val,
 } from "./ui";
 import { admin, f } from "./learning";
-import { MeetingForm } from "./records";
+import { MeetingForm, ScheduleForm } from "./records";
 const types = [
   { value: "private", name: "خاصة بالشعبة" },
   { value: "central", name: "مركزية" },
@@ -456,13 +456,14 @@ export function CourseDetail({ c, id }: { c: Context; id: string }) {
   const [modal, setModal] = useState("");
   const [student, setStudent] = useState("");
   const [choices, setChoices] = useState<string[]>([]);
+  const [schedule, setSchedule] = useState<Meeting>();
   const reload = () =>
     api<CourseData>(f(c, "/education/courses/" + id))
       .then(setData)
       .catch((e) => setError(message(e)));
   useEffect(() => {
     void reload();
-  }, [c.people, id]);
+  }, [c.people, c.center.id, id]);
   if (!data)
     return error ? (
       <ErrorBox>{error}</ErrorBox>
@@ -586,6 +587,9 @@ export function CourseDetail({ c, id }: { c: Context; id: string }) {
                   <a className="text-action" href={"#meeting/" + m.id}>
                     فتح الكشف <ChevronLeft size={15} />
                   </a>
+                  {canEdit && m.state !== "cancelled" && (
+                    <Button kind="outline" onClick={() => setSchedule(m)}>تعديل أو إلغاء</Button>
+                  )}
                 </td>
               </tr>
             ))}
@@ -698,6 +702,7 @@ export function CourseDetail({ c, id }: { c: Context; id: string }) {
           close={() => setModal("")}
         />
       )}
+      {schedule && <ScheduleForm c={c} meeting={schedule} close={() => setSchedule(undefined)} saved={reload} />}
       {request && (modal === "approve" || modal === "reject") && (
         <Dialog
           title={
@@ -819,7 +824,7 @@ export function Contests({
     <>
       <PageHead
         title="المسابقة السنوية"
-        desc="الفئات والمشاركون ونتائج المسابقات القرآنية."
+        desc={configuration ? "مواعيد المسابقات وقواعدها وقوالب فئاتها." : "الفئات والمشاركون ونتائج المسابقات القرآنية."}
       >
         {configuration && (
           <Add onClick={() => setForm("new")}>إضافة مسابقة</Add>
@@ -857,7 +862,13 @@ export function Contests({
               ))}
             </div>
           </div>
-          <div className="card">
+          {configuration ? (
+            <div className="card">
+              <CardHead title="إعدادات المسابقة" desc={contest.multiple ? "يمكن للمؤهل المشاركة في أكثر من فئة." : "مشاركة واحدة لكل طالب."}>
+                <Button kind="outline" onClick={() => setForm("edit")}>تعديل المسابقة</Button>
+              </CardHead>
+            </div>
+          ) : <div className="card">
             <CardHead
               title="المشاركون والنتائج"
               desc={
@@ -868,12 +879,6 @@ export function Contests({
             >
               {admin(c) && (
                 <div className="actions">
-                  {configuration && (
-                    <Button kind="outline" onClick={() => setForm("edit")}>
-                      تعديل المسابقة
-                    </Button>
-                  )}
-                  {!configuration && (
                     <Add
                       onClick={() => {
                         setStudent("");
@@ -883,7 +888,6 @@ export function Contests({
                     >
                       إضافة مشاركة
                     </Add>
-                  )}
                 </div>
               )}
             </CardHead>
@@ -920,7 +924,7 @@ export function Contests({
             ) : (
               <Empty title="لا توجد مشاركات بعد" />
             )}
-          </div>
+          </div>}
         </>
       ) : (
         <div className="card">

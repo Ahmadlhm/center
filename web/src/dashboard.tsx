@@ -19,8 +19,6 @@ import {
 } from "lucide-react";
 import {
   active,
-  api,
-  base,
   clock,
   date,
   days,
@@ -34,17 +32,13 @@ import {
   type Context,
 } from "./model";
 import { Badge, Button, CardHead, Empty, Select, Table } from "./ui";
-import type { DutyList } from "./staff-duty";
 
 const confirmed = (state?: string) => state === "verified" || state === "manual";
 
 function CurrentDuty({ c }: { c: Context }) {
   const [now, setNow] = useState(() => new Date());
-  const [duties, setDuties] = useState<DutyList>();
   const [stale, setStale] = useState(false);
   const { today, groups, students } = c.people;
-  const showStaffShifts = c.center.roles.includes("admin");
-  const dutyUrl = base(c.center) + "/work/duties?date=" + today;
   const { refresh } = c;
   useEffect(() => {
     let live = true;
@@ -54,12 +48,7 @@ function CurrentDuty({ c }: { c: Context }) {
       refreshing = true;
       setNow(new Date());
       try {
-        await Promise.all([
-          reload && refresh(),
-          showStaffShifts && api<DutyList>(dutyUrl).then((data) => {
-            if (live) setDuties(data);
-          }),
-        ]);
+        if (reload) await refresh();
         if (live) setStale(false);
       } catch {
         if (live) setStale(true);
@@ -76,7 +65,7 @@ function CurrentDuty({ c }: { c: Context }) {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [dutyUrl, refresh, showStaffShifts]);
+  }, [refresh]);
 
   const localTime = new Intl.DateTimeFormat("en-GB", {
     timeZone: c.center.timeZone, hour: "2-digit", minute: "2-digit",
@@ -96,13 +85,6 @@ function CurrentDuty({ c }: { c: Context }) {
       meeting.id === check.meeting && meeting.teachers.includes(check.teacher),
     ),
   ).map(({ teacher }) => teacher));
-  if (duties?.date === today) {
-    for (const item of duties.items) {
-      if (item.scheduled && item.shift && during(item.shift.from, item.shift.to) && confirmed(item.checkIn?.state)) {
-        teacherIds.add(item.employee);
-      }
-    }
-  }
   const liveStudents = students.filter(({ id }) => studentIds.has(id));
   const liveTeachers = c.staff.filter((teacher) => teacher.roles.includes("teacher") && teacherIds.has(teacher.id));
   const liveGroups = groups.flatMap((group) => {

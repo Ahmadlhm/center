@@ -103,6 +103,7 @@ export type MeetingType = {
   name: string;
   lesson: boolean;
   practice: boolean;
+  active?: boolean;
 };
 export const courseRoute = (course: Pick<Course, "id" | "type">) =>
   (course.type === "recitation" ? "recitation-course/" : "course/") + course.id;
@@ -278,6 +279,9 @@ export const statuses: Record<string, string> = {
   verified: "مثبت",
   manual: "معتمد يدويًا",
   pending: "بانتظار المراجعة",
+  scheduled: "مجدول",
+  "awaiting-proof": "بانتظار الإثبات",
+  "missing-meeting": "لم يُفتح الكشف",
   open: "مفتوح",
   final: "معتمد",
   cancelled: "ملغى",

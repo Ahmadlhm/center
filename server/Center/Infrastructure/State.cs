@@ -6,6 +6,7 @@ using Npgsql;
 namespace Center.Infrastructure;
 
 public enum Module { Identity, People, Education, Work, Import, Documents }
+public record StoredAudit(Guid Center, Audit Entry);
 
 public sealed class State(NpgsqlDataSource db, IConfiguration config, IHttpClientFactory clients)
 {
@@ -52,6 +53,51 @@ public sealed class State(NpgsqlDataSource db, IConfiguration config, IHttpClien
         var raw = (string?)await command.ExecuteScalarAsync();
         return raw is null ? new T() : JsonSerializer.Deserialize<T>(raw, Json)!;
     }
+    public async Task<StoredAudit[]> ReadAudit(Module module, Guid? center, DateTimeOffset? since, DateTimeOffset until, int take)
+    {
+        if (!Local(module))
+            return await Send<StoredAudit[]>(module, "/internal/audit", new { center, since, until, take });
+
+        await using var command = db.CreateCommand($"""
+            SELECT state.center, event.value::text
+            FROM {Table(module)} state
+            CROSS JOIN LATERAL jsonb_array_elements(state.data->'audit') WITH ORDINALITY AS event(value, ordinal)
+            WHERE ($1::uuid IS NULL OR state.center = $1)
+              AND ($2::timestamptz IS NULL OR (event.value->>'at')::timestamptz >= $2)
+              AND (event.value->>'at')::timestamptz < $3
+            ORDER BY (event.value->>'at')::timestamptz DESC, state.center, event.ordinal DESC
+            LIMIT $4
+            """);
+        command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid, Value = (object?)center ?? DBNull.Value });
+        command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.TimestampTz, Value = (object?)since ?? DBNull.Value });
+        command.Parameters.AddWithValue(until);
+        command.Parameters.AddWithValue(take);
+        var rows = new List<StoredAudit>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            rows.Add(new(reader.GetGuid(0), JsonSerializer.Deserialize<Audit>(reader.GetString(1), Json)!));
+        return rows.ToArray();
+    }
+    public async Task<(Guid? Actor, Guid? Center)> ActivityActor(string sessionHash, CancellationToken cancellation)
+    {
+        Own(Module.Identity);
+        await using var command = db.CreateCommand("""
+            SELECT (session.value->>'account')::uuid, (membership.value->>'center')::uuid
+            FROM identity.state state
+            CROSS JOIN LATERAL jsonb_array_elements(state.data->'sessions') AS session(value)
+            LEFT JOIN LATERAL (
+                SELECT value FROM jsonb_array_elements(state.data->'memberships') AS membership(value)
+                WHERE value->>'account' = session.value->>'account'
+                LIMIT 1
+            ) membership ON true
+            WHERE state.center = $1 AND session.value->>'hash' = $2 AND (session.value->>'expires')::timestamptz > now()
+            """);
+        command.Parameters.AddWithValue(Guid.Empty);
+        command.Parameters.AddWithValue(sessionHash);
+        await using var reader = await command.ExecuteReaderAsync(cancellation);
+        if (!await reader.ReadAsync(cancellation)) return (null, null);
+        return (reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetGuid(1));
+    }
     public async Task<TResult> Change<T, TResult>(Module module, Guid center, Func<T, TResult> edit) where T : new() =>
         await Change<T, TResult>(module, center, value => Task.FromResult(edit(value)));
     public async Task<TResult> Change<T, TResult>(Module module, Guid center, Func<T, Task<TResult>> edit) where T : new()
@@ -80,12 +126,12 @@ public sealed class State(NpgsqlDataSource db, IConfiguration config, IHttpClien
         await transaction.CommitAsync();
         return result;
     }
-    public async Task<T> Send<T>(Module module, string path, object payload)
+    public async Task<T> Send<T>(Module module, string path, object payload, CancellationToken cancellation = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(Address(module), path));
         request.Headers.Add("X-Center-Internal", Key);
         request.Content = JsonContent.Create(payload, options: Json);
-        using var response = await clients.CreateClient("internal").SendAsync(request);
+        using var response = await clients.CreateClient("internal").SendAsync(request, cancellation);
         if (!response.IsSuccessStatusCode)
         {
             using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());

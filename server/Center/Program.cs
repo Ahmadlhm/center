@@ -62,8 +62,10 @@ builder.Services.AddRateLimiter(options =>
 
 var app = builder.Build();
 var store = app.Services.GetRequiredService<State>();
+var database = app.Services.GetRequiredService<NpgsqlDataSource>();
 app.Use(async (ctx, next) =>
 {
+    if (mode is "gateway" or "all") Activity.Capture(ctx, store, database, app.Logger);
     ctx.Response.Headers.XContentTypeOptions = "nosniff";
     if (ctx.Request.Path.StartsWithSegments("/api")) ctx.Response.Headers.CacheControl = "no-store";
     try
@@ -132,13 +134,14 @@ if (mode == "gateway")
 }
 else
 {
-    if (store.Local(Module.Identity)) { Identity.Map(app); Passkeys.Map(app); AndroidAttendance.Map(app); }
+    if (store.Local(Module.Identity)) { Identity.Map(app); Passkeys.Map(app); AndroidAttendance.Map(app); Activity.MapIdentity(app); }
     if (store.Local(Module.People)) People.Map(app);
     if (store.Local(Module.Education)) { Education.Map(app); Transfers.MapReports(app); }
     if (store.Local(Module.Work)) Work.Map(app);
     if (store.Local(Module.Import)) Transfers.MapImports(app);
     if (store.Local(Module.Documents)) Certificates.Map(app);
     if (mode != "all" && Enum.TryParse<Module>(mode, true, out var module) && module is not (Module.Import or Module.Documents or Module.Identity))
+    {
         app.MapGet("/internal/state/{center:guid}", async (Guid center, State store) => module switch
         {
             Module.People => Results.Json(await store.Read<PeopleData>(module, center)),
@@ -146,8 +149,12 @@ else
             Module.Work => Results.Json(await store.Read<WorkData>(module, center)),
             _ => Results.NotFound()
         });
+        app.MapPost("/internal/audit", (Activity.AuditQuery query, State store) =>
+            store.ReadAudit(module, query.Center, query.Since, query.Until, query.Take));
+    }
     await store.Init();
-    if (store.Local(Module.Documents)) await Certificates.Init(app.Services.GetRequiredService<NpgsqlDataSource>(), mode == "all");
+    if (store.Local(Module.Identity)) await Activity.Init(database);
+    if (store.Local(Module.Documents)) await Certificates.Init(database, mode == "all");
     await Identity.Initialize(store, config);
     if (config.GetValue<bool>("CENTER_DEMO")) await Demo.Initialize(store);
 }

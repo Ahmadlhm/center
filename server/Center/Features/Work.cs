@@ -75,7 +75,7 @@ public static class Work
             {
                 var education = await store.Read<EducationData>(Module.Education, center);
                 var target = Rules.Found(education.Meetings.Find(x => x.Id == meeting));
-                Rules.Require(target.Teachers.Contains(employee), "هذا الموظف غير مكلّف باللقاء.", 403);
+                Rules.Require(target.State != "cancelled" && target.Teachers.Contains(employee), "مراجعة الدوام تخص لقاءً غير ملغى وموظفًا مكلّفًا به.", 403);
                 dutyDate = target.Date;
             }
             var people = await store.Read<PeopleData>(Module.People, center);
@@ -137,6 +137,7 @@ public static class Work
         var now = DateTimeOffset.UtcNow;
         if (date is DateOnly day)
         {
+            Rules.Require(!actor.Teacher, "أثبت دوامك من اللقاء التدريسي المكلف به.", 403);
             var shift = await StaffDuties.Ensure(store, actor.Center, id, actor.Id, day);
             rule = people.At(day);
             var at = Rules.Instant(day, shift.From, info.TimeZone);
