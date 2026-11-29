@@ -6,6 +6,7 @@ import {
   base,
   clock,
   days,
+  teacherOf,
   message,
   type CheckIn,
   type Context,
@@ -42,7 +43,17 @@ type Duty = {
   shift: Shift | null;
   checkIn: CheckIn | null;
 };
-export type DutyList = { date: string; mapUrl?: string | null; items: Duty[] };
+type TeachingDuty = {
+  meeting: string | null;
+  group: string | null;
+  employee: string;
+  subject: string;
+  from: string;
+  to: string;
+  status: string;
+  checkIn: CheckIn | null;
+};
+export type DutyList = { date: string; mapUrl?: string | null; items: Duty[]; classes: TeachingDuty[] };
 
 export function StaffDuty({
   c,
@@ -74,8 +85,8 @@ export function StaffDuty({
         title={configuration ? "إعداد دوام الموظفين" : "دوام الموظفين"}
         desc={
           configuration
-            ? "اضبط أيام الدوام وساعات حضوره لكل حساب. يتحقق الجهاز بالبصمة أو الوجه أو رمز قفله."
-            : "أثبت حضورك في نطاق المركز باستخدام مفتاح مرور الجهاز."
+            ? "يتبع دوام المعلّمين جدول الشعب واللقاءات. اضبط جداول بقية الموظفين هنا."
+            : "أثبت دوام التدريس من اللقاء المكلّف به."
         }
       >
         {!configuration && (
@@ -98,7 +109,7 @@ export function StaffDuty({
       </PageHead>
       {error && <ErrorBox>{error}</ErrorBox>}
       <section className="card">
-        <CardHead title="الدوام في التاريخ المحدد">
+        <CardHead title="دوام التدريس">
           <input
             type="date"
             aria-label="تاريخ الدوام"
@@ -106,6 +117,28 @@ export function StaffDuty({
             onChange={(e) => setDate(e.target.value || c.people.today)}
           />
         </CardHead>
+        {!list?.classes?.length ? <Empty title="لا توجد حصص أو لقاءات تدريس في هذا اليوم" /> : (
+          <Table headers={["المعلّم", "الشعبة أو الدورة", "وقت اللقاء", "الحالة"]}>
+            {list.classes.map((item) => (
+              <tr key={(item.meeting ?? item.group) + "/" + item.employee}>
+                <td>{teacherOf(c, item.employee)}</td>
+                <td>
+                  {item.meeting && !configuration
+                    ? <a className="text-action" href={"#meeting/" + item.meeting}>{item.subject}</a>
+                    : item.subject}
+                </td>
+                <td><bdi>{clock(item.from)} – {clock(item.to)}</bdi></td>
+                <td>
+                  <Badge value={item.status} />
+                  {item.checkIn?.reason && <small className="subline">{item.checkIn.reason}</small>}
+                </td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </section>
+      {!!list?.items.length && <section className="card">
+        <CardHead title="جداول دوام الموظفين" />
         {!list?.items.length ? (
           <Empty />
         ) : (
@@ -184,7 +217,7 @@ export function StaffDuty({
             ))}
           </Table>
         )}
-      </section>
+      </section>}
       {selection && (
         <Dialog
           title={

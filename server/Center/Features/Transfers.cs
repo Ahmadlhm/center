@@ -215,7 +215,9 @@ public static class Transfers
             else if (kind == "work")
             {
                 title = "متابعة المعلّمين";
-                columns = ["التاريخ", "الموظف", "الدوام", "الحضور المرصود", "الدرس", "التسميع"];
+                columns = ["التاريخ", "الموظف", "الشعبة أو الدورة", "الدوام", "الحضور المرصود", "الدرس", "التسميع"];
+                var teaching = staff.Where(x => x.Roles.Contains("teacher")).Select(x => x.Id).ToHashSet();
+                var now = DateTimeOffset.UtcNow;
                 if (actor.Admin && unit is null && group is null && course is null)
                 {
                     var checkIns = work.CheckIns.ToDictionary(x => (x.Meeting, x.Teacher));
@@ -225,12 +227,13 @@ public static class Transfers
                             var day = DateOnly.FromDayNumber(dayNumber);
                             var shift = StaffDuties.Shift(work, employee, day);
                             var checkIn = checkIns.GetValueOrDefault((StaffDuties.Occurrence(employee, day), employee));
+                            if (teaching.Contains(employee) && (day >= today || checkIn is null)) continue;
                             if (checkIn is null && (shift is null || !shift.Active || !shift.Days.Contains(day.DayOfWeek))) continue;
-                            rows.Add([Rules.Iso(day), Teacher(employee), checkIn?.State switch
+                            rows.Add([Rules.Iso(day), Teacher(employee), "دوام الموظف", checkIn?.State switch
                             {
                                 "verified" => TimeZoneInfo.ConvertTime(checkIn.At, TimeZoneInfo.FindSystemTimeZoneById(info.TimeZone)).ToString("HH:mm"),
                                 "manual" => "معتمد يدويًا", "absent" => "غائب", "pending" => "قيد المراجعة", _ => "غير مرصود"
-                            }, "دوام الموظف", "—", "—"]);
+                            }, "—", "—", "—"]);
                         }
                 }
                 foreach (var meeting in filtered)
@@ -238,10 +241,13 @@ public static class Transfers
                     {
                         var check = work.CheckIns.Find(x => x.Teacher == teacher && x.Meeting == meeting.Id);
                         if (actor.Manager && !actor.Admin && !people.InScope(meeting.Unit, actor.Units, meeting.Date) && teacher != actor.Id) continue;
-                        rows.Add([Rules.Iso(meeting.Date), Teacher(teacher), check?.State switch
+                        var subject = meeting.Group is Guid assignedGroup ? people.GroupAt(assignedGroup, meeting.Date)?.Name :
+                            education.Courses.Find(c => c.Id == meeting.Course)?.Name;
+                        rows.Add([Rules.Iso(meeting.Date), Teacher(teacher), subject ?? "—", StaffDuties.ClassStatus(meeting, check, info.TimeZone, now) switch
                         {
-                            "verified" => TimeZoneInfo.ConvertTime(check.At, TimeZoneInfo.FindSystemTimeZoneById(info.TimeZone)).ToString("HH:mm"),
-                            "manual" => "معتمد يدويًا", "absent" => "غائب", "pending" => "قيد المراجعة", _ => "غير مرصود"
+                            "verified" => "حاضر " + TimeZoneInfo.ConvertTime(check!.At, TimeZoneInfo.FindSystemTimeZoneById(info.TimeZone)).ToString("HH:mm"),
+                            "manual" => "معتمد يدويًا", "absent" => "غائب", "pending" => "قيد المراجعة",
+                            "scheduled" => "مجدول", _ => "بانتظار الإثبات"
                         }, teacher == meeting.AttendanceBy ? $"{meeting.Marks.Count(x => x.Status != null)}/{meeting.Roster.Length}" : "—",
                         teacher == meeting.LessonBy ? (meeting.Lesson.Length > 0 ? "مسجّل" : "—") : "—",
                         teacher == meeting.PracticeBy && !Education.IsRecitation(education, meeting) ? meeting.Marks.Count(x => x.Practice is "done" or "skip").ToString() : "—"]);
@@ -250,7 +256,7 @@ public static class Transfers
                     (actor.Manager && people.Groups.Any(g => g.Id == x.Group && people.InScope(g.Unit, actor.Units)))) &&
                     (group is null || x.Group == group) && (course is null || x.Course == course) &&
                     (unit is null || (x.Group is Guid id && people.GroupAt(id, x.Due) is { } target && people.InScope(target.Unit, [unit.Value], x.Due)))))
-                    rows.Add([Rules.Iso(task.Due), Teacher(task.Teacher), "تكليف", task.Title, task.State switch
+                    rows.Add([Rules.Iso(task.Due), Teacher(task.Teacher), "—", "تكليف", task.Title, task.State switch
                     { "approved" => "معتمد", "submitted" => "مسلّم", "returned" => "للاستكمال", _ => task.Due < end ? "متأخر" : "مفتوح" }, "—"]);
             }
             else

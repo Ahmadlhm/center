@@ -37,6 +37,7 @@ import {
   val,
 } from "./ui";
 import { admin, f } from "./learning";
+import type { DutyList } from "./staff-duty";
 export function Tasks({ c }: { c: Context }) {
   const [modal, setModal] = useState("");
   const [task, setTask] = useState<Task>();
@@ -244,9 +245,21 @@ export function Tasks({ c }: { c: Context }) {
 export function FollowTeachers({ c }: { c: Context }) {
   const [day, setDay] = useState(c.people.today);
   const [teacher, setTeacher] = useState("");
+  const [duties, setDuties] = useState<DutyList>();
   const [item, setItem] = useState<{ meeting: string; teacher: string } | null>(
     null,
   );
+  const dutyPath = f(c, "/work/duties?date=" + day);
+  useEffect(() => {
+    let active = true;
+    const load = () => api<DutyList>(dutyPath).then((result) => {
+      if (active) setDuties(result);
+    }).catch(() => { if (active) setDuties(undefined); });
+    setDuties(undefined);
+    void load();
+    const timer = setInterval(() => void load(), 30_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [dutyPath]);
   const rows = c.education.meetings
     .filter((x) => x.date === day && x.state !== "cancelled")
     .flatMap((m) =>
@@ -305,9 +318,12 @@ export function FollowTeachers({ c }: { c: Context }) {
               const present = m.marks.filter(
                 (x) => x.status === "present" && x.practice !== "optional",
               );
-              const kind = c.education.settings.types.find(
+              const kind = m.typeSnapshot ?? c.education.settings.types.find(
                 (x) => x.key === m.kind,
               );
+              const status = check?.state ?? (duties?.date === day
+                ? duties.classes.find((duty) => duty.meeting === m.id && duty.employee === t)?.status
+                : undefined);
               return (
                 <tr key={m.id + t}>
                   <td>{teacherOf(c, t)}</td>
@@ -318,7 +334,7 @@ export function FollowTeachers({ c }: { c: Context }) {
                     <small className="subline">{clock(m.from)}</small>
                   </td>
                   <td>
-                    <Badge value={check?.state} />
+                    <Badge value={status} />
                     {check?.reason && (
                       <small className="subline">{check.reason}</small>
                     )}

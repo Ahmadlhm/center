@@ -14,7 +14,8 @@ public record Membership(Guid Account, Guid Center, string[] Roles, Guid[] Units
 public record Session(string Hash, Guid Account, DateTimeOffset Expires,
     string? Authenticator = null, string? PendingAuthenticatorKey = null);
 public record Request(Guid Id, string Name, string Contact, string Email, string State, DateTimeOffset Created, string? Reason = null, Guid? Center = null);
-public record CenterInfo(Guid Id, string Name, string TimeZone, bool Active = true, string? Logo = null, string? MapUrl = null);
+public record CenterInfo(Guid Id, string Name, string TimeZone, bool Active = true, string? Logo = null, string? MapUrl = null,
+    DateTimeOffset? DeletedAt = null);
 public record Invite(string Hash, string Name, string Email, Guid Center, string[] Roles, Guid[] Units, DateTimeOffset Expires);
 public record PasswordReset(Guid Account, string Hash, DateTimeOffset Expires);
 public record Audit(DateTimeOffset At, Guid By, string Action, string Target, string? Reason = null);
@@ -73,7 +74,8 @@ public record Reading(VerseSpan Span, string Kind, string Result);
 public record Mark(Guid Student, string? Status, string? Practice, Reading[] Readings, string? Note);
 public record Meeting(Guid Id, Guid? Group, Guid? Course, DateOnly Date, TimeOnly From, TimeOnly To, string Kind, string State,
     Guid AttendanceBy, Guid LessonBy, Guid PracticeBy, Guid[] Teachers, Guid[] Roster, string Lesson, Mark[] Marks, int Version, Guid? Unit,
-    Guid? LessonCourse = null, Guid? Replaces = null, Guid RuleVersion = default, MeetingType? TypeSnapshot = null);
+    Guid? LessonCourse = null, Guid? Replaces = null, Guid RuleVersion = default, MeetingType? TypeSnapshot = null,
+    DateOnly? ScheduledGroupDay = null);
 public record Course(Guid Id, string Name, string Type, string? Level, Guid Owner, Guid[] Teachers, Guid[] Groups, Guid[] Students,
     string Status, Guid? Commission, string Criterion = "manual", CourseCurriculum? Curriculum = null);
 public record CourseTeacherRequest(Guid Id, Guid Course, Guid RequestedBy, Guid[] Teachers, DateTimeOffset SubmittedAt);
@@ -85,7 +87,7 @@ public record Category(Guid Id, string Name, Guid? Unit, int? MinAge, int? MaxAg
 public record Competition(Guid Id, string Name, DateOnly Date, bool Multiple, Category[] Categories);
 public record ContestEntry(Guid Competition, Guid Category, Guid Student, decimal? Score, int? Rank);
 public record MeetingSettings(string[] Levels, MeetingType[] Types);
-public record MeetingType(string Key, string Name, bool Lesson, bool Practice);
+public record MeetingType(string Key, string Name, bool Lesson, bool Practice, bool Active = true);
 public sealed class EducationData
 {
     public List<Meeting> Meetings { get; init; } = [];

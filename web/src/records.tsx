@@ -53,9 +53,9 @@ export function MeetingForm({
         (!teachers || teachers.includes(x.id)),
     ),
   );
-  const meetingTypes = recitation
+  const meetingTypes = (recitation
     ? c.catalog.tajweedTypes
-    : c.education.settings.types;
+    : c.education.settings.types).filter((type) => type.active !== false);
   const [kind, setKind] = useState(meetingTypes[0]?.key ?? "");
   const withMemorization = meetingTypes.some(
     (x) => x.key === kind && x.practice,
@@ -157,16 +157,19 @@ export function ScheduleForm({
   c,
   meeting,
   close,
+  saved,
 }: {
   c: Context;
   meeting: Meeting;
   close: () => void;
+  saved?: () => Promise<void>;
 }) {
   const [teacher, setTeacher] = useState(meeting.attendanceBy);
   const [cancel, setCancel] = useState(false);
   return (
     <Dialog
-      title="تعديل موعد اللقاء"
+      title={cancel ? "إلغاء اللقاء" : "تعديل موعد اللقاء"}
+      confirm={cancel ? "تأكيد إلغاء اللقاء" : "حفظ"}
       close={close}
       submit={async (form) => {
         await api(
@@ -183,7 +186,8 @@ export function ScheduleForm({
           },
         );
         await c.refresh();
-        c.notify("حُدّث الموعد");
+        await saved?.();
+        c.notify(cancel ? "أُلغي اللقاء" : "حُدّث الموعد");
       }}
     >
       <div className="form-grid">
@@ -205,7 +209,7 @@ export function ScheduleForm({
                 required
               />
             </Field>
-            <Field label="المعلّم المكلّف">
+            {meeting.group && <Field label="المعلّم المكلّف">
               <Select
                 options={options(
                   c.staff.filter(
@@ -216,7 +220,7 @@ export function ScheduleForm({
                 onChange={setTeacher}
                 required
               />
-            </Field>
+            </Field>}
             <Field label="البداية">
               <input
                 name="from"

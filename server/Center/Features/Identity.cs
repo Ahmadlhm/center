@@ -179,6 +179,7 @@ public static class Identity
                 var authenticator = a!.Platform && store.RequireMfa ? PlatformAuthenticator.Pending : null;
                 var duration = a.MustChangePassword ? 20 : authenticator is not null ? 10 : 720;
                 data.Sessions.Add(new(Hash(token), a.Id, DateTimeOffset.UtcNow.AddMinutes(duration), Authenticator: authenticator));
+                data.Audit.Add(new(DateTimeOffset.UtcNow, a.Id, "auth.login", (input.Center ?? a.Id).ToString()));
                 return true;
             });
             WriteCookie(context, config, token);
@@ -203,7 +204,12 @@ public static class Identity
         g.MapPost("/logout", async (HttpContext context, State store) =>
         {
             var hash = Hash(SessionToken(context));
-            await store.Change<IdentityData, bool>(Module.Identity, Guid.Empty, data => data.Sessions.RemoveAll(x => x.Hash == hash) > 0);
+            await store.Change<IdentityData, bool>(Module.Identity, Guid.Empty, data =>
+            {
+                var session = data.Sessions.Find(x => x.Hash == hash && x.Expires > DateTimeOffset.UtcNow);
+                if (session is not null) data.Audit.Add(new(DateTimeOffset.UtcNow, session.Account, "auth.logout", session.Account.ToString()));
+                return data.Sessions.RemoveAll(x => x.Hash == hash) > 0;
+            });
             context.Response.Cookies.Delete("center_session");
             return Results.Ok(new { ok = true });
         });
@@ -225,7 +231,7 @@ public static class Identity
         {
             await PlatformActor(store, context);
             var data = await store.Read<IdentityData>(Module.Identity, Guid.Empty);
-            return new { requests = data.Requests.OrderByDescending(x => x.Created), centers = data.Centers };
+            return new { requests = data.Requests.OrderByDescending(x => x.Created), centers = data.Centers.Where(x => x.DeletedAt is null) };
         });
         g.MapPost("/requests/{id:guid}/decision", async (Guid id, Decision input, HttpContext context, State store) =>
         {
@@ -237,8 +243,8 @@ public static class Identity
                 var reason = input.Approve ? null : Rules.Required(input.Reason, 500);
                 var center = input.Approve ? new CenterInfo(Guid.NewGuid(), request.Name, "Asia/Amman") : null;
                 var credentials = center != null && input.Temporary
-                    ? Passwords.Issue(data, request.Contact, request.Email, center.Id, ["admin"], []) : null;
-                var token = center is null ? null : input.Temporary ? credentials?.Token : AddInvite(data, request.Contact, request.Email, center.Id, ["admin"], []);
+                    ? Passwords.Issue(data, request.Contact, request.Email, center.Id, ["center-config"], []) : null;
+                var token = center is null ? null : input.Temporary ? credentials?.Token : AddInvite(data, request.Contact, request.Email, center.Id, ["center-config"], []);
                 if (center is not null) data.Centers.Add(center);
                 request = request with { State = input.Approve ? "approved" : "rejected", Center = center?.Id, Reason = reason };
                 data.Requests.Upsert(x => x.Id == id, request);
@@ -273,11 +279,31 @@ public static class Identity
             var actor = await PlatformActor(store, context);
             return await store.Change<IdentityData, CenterInfo>(Module.Identity, Guid.Empty, data =>
             {
-                var result = Rules.Found(data.Centers.Find(x => x.Id == center)) with { Active = input.Value };
+                var result = Rules.Found(data.Centers.Find(x => x.Id == center && x.DeletedAt is null)) with { Active = input.Value };
                 data.Centers.Upsert(x => x.Id == center, result);
                 data.Audit.Log(actor, "center.active", center, input.Value.ToString());
                 return result;
             });
+        });
+        g.MapDelete("/centers/{center:guid}", async (Guid center, string confirmName, HttpContext context, State store) =>
+        {
+            var actor = await PlatformActor(store, context);
+            await store.Change<IdentityData, bool>(Module.Identity, Guid.Empty, data =>
+            {
+                var existing = Rules.Found(data.Centers.Find(x => x.Id == center));
+                Rules.Require(string.Equals(existing.Name, confirmName.Trim(), StringComparison.Ordinal), "اكتب اسم المركز كما يظهر للتأكيد.");
+                if (existing.DeletedAt is not null) return true;
+                data.Centers.Upsert(x => x.Id == center, existing with { Active = false, DeletedAt = DateTimeOffset.UtcNow });
+                var accounts = data.Memberships.Where(x => x.Center == center).Select(x => x.Account).ToHashSet();
+                accounts.ExceptWith(data.Memberships.Where(x => x.Center != center).Select(x => x.Account));
+                accounts.ExceptWith(data.Accounts.Where(x => x.Platform).Select(x => x.Id));
+                data.Sessions.RemoveAll(x => accounts.Contains(x.Account));
+                data.PasswordResets.RemoveAll(x => accounts.Contains(x.Account));
+                data.Invites.RemoveAll(x => x.Center == center);
+                data.Audit.Log(actor, "center.delete", center);
+                return true;
+            });
+            return Results.NoContent();
         });
         g.MapPost("/activate", async (Activation input, State store) =>
         {

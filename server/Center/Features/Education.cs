@@ -115,6 +115,7 @@ public static class Education
             {
                 var existing = data.Meetings.Find(x => x.Group == groupId && x.Date == input.Date && x.Replaces is null);
                 if (existing is not null) return existing;
+                Rules.Require(!HasGroupDay(data, groupId, input.Date), "نُقل لقاء هذا اليوم. افتح موعده الجديد من سجل اللقاءات.", 409);
                 var meeting = ForGroup(group, input.Date, people, data, catalog);
                 data.Meetings.Add(meeting);
                 data.Audit.Log(actor, "meeting.create", meeting.Id);
@@ -133,7 +134,7 @@ public static class Education
                 var group = input.Group is Guid groupId ? Rules.Found(people.GroupAt(groupId, input.Date)) : null;
                 var course = input.Course is Guid courseId ? Rules.Found(data.Courses.Find(x => x.Id == courseId)) : null;
                 Rules.Require(actor.Admin || (actor.Teacher && course?.Owner == actor.Id), "ليس لديك صلاحية لجدولة هذا اللقاء.", 403);
-                var type = Types(data, course, catalog).FirstOrDefault(x => x.Key == input.Kind);
+                var type = Types(data, course, catalog).FirstOrDefault(x => x.Key == input.Kind && x.Active);
                 Rules.Require(type != null, "نوع اللقاء غير متاح لهذه الدورة.");
                 var practiceBy = type!.Practice ? input.PracticeBy : input.LessonBy;
                 var teachers = new[] { input.AttendanceBy, input.LessonBy, practiceBy }.Distinct().ToArray();
@@ -157,23 +158,36 @@ public static class Education
         g.MapPut("/meetings/{id:guid}/schedule", async (Guid center, Guid id, Schedule input, State store, HttpContext http) =>
         {
             var (actor, _) = await Identity.Context(store, http, center);
-            actor.Admin();
             var people = await store.Read<PeopleData>(Module.People, center);
             var staff = await Identity.Staff(store, center);
+            var work = await store.Read<WorkData>(Module.Work, center);
             return await store.Change<EducationData, Meeting>(Module.Education, center, data =>
             {
                 var old = Rules.Found(data.Meetings.Find(x => x.Id == id));
+                var course = data.Courses.Find(x => x.Id == old.Course);
+                Rules.Require(actor.Admin || (actor.Teacher && course?.Owner == actor.Id), "ليس لديك صلاحية إدارة موعد هذا اللقاء.", 403);
                 Rules.Require(old.Version == input.Version, "تغيّر اللقاء. حدّث الصفحة.", 409);
+                Rules.Require(old.State != "cancelled", "هذا اللقاء ملغى بالفعل.", 409);
                 var reason = Rules.Required(input.Reason, 500);
                 Rules.Require(input.Cancel || (old.State == "open" && old.Marks.All(x => x.Status is null && x.Readings.Length == 0) && string.IsNullOrWhiteSpace(old.Lesson)
-                        && input.From < input.To && staff.Any(x => x.Id == input.Teacher && x.Active && x.Roles.Contains("teacher"))),
+                        && !work.CheckIns.Any(x => x.Meeting == id)
+                        && input.From < input.To && (old.Group is null || staff.Any(x => x.Id == input.Teacher && x.Active && x.Roles.Contains("teacher")))),
                     "يمكن إعادة الجدولة قبل الرصد. استخدم الإلغاء والتعويض بعد الرصد.");
-                var group = old.Group is Guid groupId ? people.GroupAt(groupId, input.Date) : null;
-                var updated = input.Cancel ? old with { State = "cancelled", Version = old.Version + 1 }
-                    : old with { Date = input.Date, From = input.From, To = input.To, Teachers = [input.Teacher], AttendanceBy = input.Teacher,
-                        LessonBy = input.Teacher, PracticeBy = input.Teacher, Version = old.Version + 1, RuleVersion = people.At(input.Date).Version,
-                        Roster = group is not null ? people.Enrollments.Where(x => x.Group == group.Id && x.Active(input.Date)).Select(x => x.Student).Distinct().ToArray() : old.Roster };
-                if (!input.Cancel) updated = updated with { Marks = updated.Roster.Select(x => new Mark(x, null, null, [], null)).ToArray() };
+                var updated = old with { Version = old.Version + 1 };
+                if (input.Cancel) updated = updated with { State = "cancelled" };
+                else
+                {
+                    var group = old.Group is Guid groupId ? Rules.Found(people.GroupAt(groupId, input.Date)) : null;
+                    var roster = group is not null
+                        ? people.Enrollments.Where(x => x.Group == group.Id && x.Active(input.Date)).Select(x => x.Student).Distinct().ToArray()
+                        : CourseStudents(Rules.Found(course), people, input.Date).ToArray();
+                    updated = updated with { Date = input.Date, From = input.From, To = input.To, RuleVersion = people.At(input.Date).Version,
+                        Roster = roster, Marks = roster.Select(x => new Mark(x, null, null, [], null)).ToArray() };
+                    if (group is not null && old.Date != input.Date)
+                        updated = updated with { ScheduledGroupDay = old.ScheduledGroupDay ?? old.Date };
+                    if (group is not null && old.AttendanceBy != input.Teacher)
+                        updated = updated with { Teachers = [input.Teacher], AttendanceBy = input.Teacher, LessonBy = input.Teacher, PracticeBy = input.Teacher };
+                }
                 data.Meetings.Upsert(x => x.Id == id, updated);
                 data.Audit.Log(actor, input.Cancel ? "meeting.cancel" : "meeting.reschedule", id, reason);
                 return updated;
@@ -294,10 +308,13 @@ public static class Education
         Courses.Map(g);
         Notifications.Map(g);
     }
+    public static bool HasGroupDay(EducationData data, Guid group, DateOnly day) =>
+        data.Meetings.Any(m => m.Group == group && (m.Date == day || m.ScheduledGroupDay == day));
+
     public static Meeting ForGroup(Group group, DateOnly day, PeopleData people, EducationData data, PlatformCatalog catalog)
     {
         var roster = people.Enrollments.Where(x => x.Group == group.Id && x.Active(day)).Select(x => x.Student).Distinct().ToArray();
-        var type = Catalog.Settings(data, Catalog.ForCenter(data, catalog)).Types.First();
+        var type = Catalog.Settings(data, Catalog.ForCenter(data, catalog)).Types.First(x => x.Active);
         return Build(group.Id, null, day, group.From, group.To, type, group.Teacher, group.Teacher, group.Teacher,
             [group.Teacher], roster, group.Unit, people.At(day).Version);
     }

@@ -191,9 +191,9 @@ public static class Catalog
 
     private static void MeetingTypes(MeetingType[] types, MeetingType[] previous, bool tajweed)
     {
-        Rules.Require(types.Length is > 0 and <= 30 && types.Select(x => x.Key).Distinct().Count() == types.Length &&
+        Rules.Require(types.Count(x => x.Active) is > 0 and <= 30 && types.Select(x => x.Key).Distinct().Count() == types.Length &&
             previous.All(x => types.Any(y => y.Key == x.Key)) && (!tajweed || types.All(x => x.Lesson && !x.Practice)),
-            "حافظ على رموز اللقاءات المستخدمة. لقاء التجويد يعتمد الدرس والحضور.");
+            "أبقِ نوعًا واحدًا على الأقل متاحًا للجدولة، مع الاحتفاظ بتعريفات الأنواع السابقة. لقاء التجويد يعتمد الدرس والحضور.");
         foreach (var t in types)
         {
             Rules.Required(t.Key, 40);

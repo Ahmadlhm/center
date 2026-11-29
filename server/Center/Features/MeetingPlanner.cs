@@ -24,11 +24,15 @@ public sealed class MeetingPlanner(State store, ILogger<MeetingPlanner> logger) 
                         .Where(g => g.Active(today) && g.Days.Contains(today.DayOfWeek)).ToArray();
                     if (groups.Length == 0) continue;
                     var snapshot = await store.Read<EducationData>(Module.Education, center.Id);
-                    if (groups.All(g => snapshot.Meetings.Any(m => m.Group == g.Id && m.Date == today))) continue;
+                    if (groups.All(g => Education.HasGroupDay(snapshot, g.Id, today))) continue;
                     await store.Change<EducationData, bool>(Module.Education, center.Id, data =>
                     {
-                        foreach (var group in groups.Where(g => !data.Meetings.Any(m => m.Group == g.Id && m.Date == today)))
-                            data.Meetings.Add(Education.ForGroup(group, today, people, data, catalog));
+                        foreach (var group in groups.Where(g => !Education.HasGroupDay(data, g.Id, today)))
+                        {
+                            var meeting = Education.ForGroup(group, today, people, data, catalog);
+                            data.Meetings.Add(meeting);
+                            data.Audit.Add(new(DateTimeOffset.UtcNow, Guid.Empty, "meeting.auto-schedule", meeting.Id.ToString()));
+                        }
                         return true;
                     });
                 }

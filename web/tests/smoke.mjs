@@ -107,6 +107,9 @@ try {
     password,
   });
   await login(applicant, email, password);
+  assert.deepEqual((await json(applicant, "GET", "/api/auth/me")).centers[0].roles, ["center-config"]);
+  await json(applicant, "GET", api(second, "/people/configuration"));
+  await expectResponse(applicant, "GET", "/api/auth/activity", undefined, 403);
   const empty = await json(applicant, "GET", api(second, "/people"));
   assert.equal(empty.groups.length, 0);
   await expectResponse(applicant, "GET", api(main, "/people"), undefined, 403);
@@ -341,6 +344,39 @@ try {
     ...schedule,
     date: tomorrow,
   });
+  const duties = (day) => json(teacher, "GET", api(main, "/work/duties?date=" + day));
+  const upcomingDuties = await duties(tomorrow);
+  assert.equal(upcomingDuties.classes.find((row) => row.meeting === upcoming.id)?.status, "scheduled");
+  assert(upcomingDuties.classes.every((row) => row.employee === teacherId));
+  assert(!upcomingDuties.items.some((row) => row.employee === teacherId));
+  const removed = await json(admin, "POST", api(main, "/education/meetings"), { ...schedule, date: tomorrow });
+  const moved = await json(admin, "PUT", api(main, "/education/meetings/" + removed.id + "/schedule"), {
+    version: removed.version, cancel: false, date: tomorrow, from: "10:00", to: "11:00", teacher: teacherId, reason: "تعديل وقت الاختبار",
+  });
+  assert.equal(moved.from, "10:00:00");
+  await json(admin, "PUT", api(main, "/education/meetings/" + removed.id + "/schedule"), {
+    version: moved.version, cancel: true, date: tomorrow, from: moved.from, to: moved.to, teacher: teacherId, reason: "إلغاء اختبار",
+  });
+  assert(!(await duties(tomorrow)).classes.some((row) => row.meeting === removed.id));
+  const previousDay = new Date(new Date(date).getTime() - 86400000).toISOString().slice(0, 10);
+  const ended = await json(admin, "POST", api(main, "/education/meetings"), {
+    ...schedule, date: previousDay, from: "10:00", to: "11:00",
+  });
+  assert.equal((await duties(previousDay)).classes.find((row) => row.meeting === ended.id)?.status, "absent");
+  const laterDay = (offset) => new Date(new Date(date).getTime() + offset * 86400000).toISOString().slice(0, 10);
+  const regularDay = Array.from({ length: 7 }, (_, i) => laterDay(i + 8))
+    .find((day) => group.days.includes(new Date(day).getUTCDay()));
+  if (regularDay) {
+    const regularPath = api(main, "/education/groups/" + group.id + "/meeting");
+    const regular = await json(admin, "POST", regularPath, { date: regularDay });
+    const rescheduled = await json(admin, "PUT", api(main, "/education/meetings/" + regular.id + "/schedule"), {
+      version: regular.version, cancel: false, date: laterDay(16), from: "10:00", to: "11:00",
+      teacher: teacherId, reason: "نقل الموعد التجريبي",
+    });
+    assert.equal(rescheduled.scheduledGroupDay, regularDay);
+    await expectResponse(admin, "POST", regularPath, { date: regularDay }, 409);
+    assert(!(await duties(regularDay)).classes.some((row) => row.group === group.id));
+  }
   await mobile.goto("/#meeting/" + upcoming.id);
   await mobile.getByText("يتاح إثبات الحضور أثناء الحصة المفتوحة وفي وقتها المجدول.").waitFor();
   assert.equal(await mobile.getByRole("button", { name: "إثبات حضوري" }).count(), 0);
@@ -388,6 +424,7 @@ try {
   await confirmation.getByRole("link", { name: "إعداد مفتاح على هذا الجهاز" }).waitFor();
   await confirmation.getByRole("button", { name: "متابعة التحقق" }).click();
   await mobile.getByText("تم إثبات حضورك").waitFor();
+  assert.equal((await duties(date)).classes.find((row) => row.meeting === meeting.id)?.status, "verified");
   await mobile
     .getByRole("button", { name: "تحديد غير المرصودين كحاضرين" })
     .click();

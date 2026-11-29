@@ -7,6 +7,7 @@ import {
 import { CenterConfiguration } from "./center-configuration";
 import { Directory, BrandMark, centerPath, formLogo, type Brand, type PublicCenter, type DirectoryData } from "./center-directory";
 import { CatalogEditor } from "./catalog-editor";
+import { PlatformActivity } from "./platform-activity";
 import { StaffDuty } from "./staff-duty";
 import type { Catalog } from "./quran";
 import { InboxButton } from "./inbox";
@@ -483,6 +484,7 @@ function Platform({
     id: string;
     approve: boolean;
   } | null>(null);
+  const [deleteCenter, setDeleteCenter] = useState<PlatformData["centers"][number]>();
   const reload = () =>
     api<PlatformData>("/api/auth/requests")
       .then(setData)
@@ -526,6 +528,7 @@ function Platform({
           { value: "centers", name: "الطلبات والمراكز" },
           { value: "configuration", name: "إعدادات المراكز" },
           { value: "catalog", name: "كتالوج المنصة" },
+          { value: "activity", name: "سجل النشاط" },
           { value: "brand", name: "هوية المنصة" },
           { value: "account", name: "حسابي" },
         ]}
@@ -619,6 +622,7 @@ function Platform({
                       >
                         {x.active ? "تعليق" : "تفعيل"}
                       </Button>
+                      <Button kind="outline" onClick={() => setDeleteCenter(x)}>حذف المركز</Button>
                     </div>
                   </td>
                 </tr>
@@ -629,6 +633,23 @@ function Platform({
       )}
       {tab === "catalog" && catalog && (
         <CatalogEditor catalog={catalog} saved={setCatalog} />
+      )}
+      {tab === "activity" && <PlatformActivity />}
+      {deleteCenter && (
+        <Dialog title={"حذف " + deleteCenter.name} confirm="حذف المركز"
+          close={() => setDeleteCenter(undefined)}
+          submit={async (form) => {
+            if (val(form, "name").trim() !== deleteCenter.name) throw new Error("اكتب اسم المركز كما يظهر للتأكيد.");
+            const query = new URLSearchParams({ confirmName: val(form, "name").trim() });
+            await api("/api/auth/centers/" + deleteCenter.id + "?" + query, "DELETE");
+            if (selected === deleteCenter.id) setSelected("");
+            await Promise.all([reload(), refreshBrand()]);
+          }}>
+          <p>سيختفي المركز من الدليل وتتوقف حساباته عن الدخول. ستبقى بياناته وسجل نشاطه محفوظين.</p>
+          <Field label={"اكتب اسم المركز للتأكيد: " + deleteCenter.name}>
+            <input name="name" required autoComplete="off" />
+          </Field>
+        </Dialog>
       )}
       {tab === "brand" && <section className="card panel"><BrandMark brand={brand} general /><h2>{brand.name}</h2>
         <Button onClick={() => setEditBrand(true)}>تعديل هوية المنصة</Button></section>}
@@ -739,7 +760,7 @@ function Platform({
         >
           {decision.approve ? (
             <p>
-              يُنشأ المركز وتظهر بيانات الدخول المؤقتة لحساب مديره المستقل.
+              يُنشأ المركز وتظهر بيانات الدخول المؤقتة لحساب مدير منصة المركز.
             </p>
           ) : (
             <Field label="سبب الرفض">
