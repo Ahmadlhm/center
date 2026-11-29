@@ -1,6 +1,5 @@
 import { TemporaryCredentials, type IssuedCredentials } from "./passwords";
 import { formLogo } from "./center-directory";
-import { levelName } from "./quran";
 import { useState } from "react";
 import { FolderTree, MapPin, Settings2, UserPlus } from "lucide-react";
 import {
@@ -12,7 +11,6 @@ import {
   uid,
   unitPath,
   type Context,
-  type MeetingType,
   type Period,
   type Rule,
   type Staff,
@@ -63,7 +61,6 @@ export function Setup({
         items={[
           { value: "structure", name: "الهيكل والفترات" },
           { value: "rules", name: "قواعد التشغيل" },
-          { value: "education", name: "التعليم والتلاوة" },
           { value: "profile", name: "بيانات المركز" },
         ]}
       />
@@ -275,29 +272,6 @@ export function Setup({
           </section>
         </>
       )}
-      {tab === "education" && (
-        <section className="card">
-          <CardHead title="مستويات التلاوة وأنواع اللقاء">
-            <Button onClick={() => setModal("education")}>
-              تعديل الإعدادات
-            </Button>
-          </CardHead>
-          <div className="info-strip">
-            {c.education.settings.levels.map((x) => (
-              <b key={x}>{levelName(c.catalog, x)}</b>
-            ))}
-          </div>
-          <Table headers={["نوع اللقاء", "يُطلب درس", "تُطلب متابعة التسميع"]}>
-            {c.education.settings.types.map((t) => (
-              <tr key={t.key}>
-                <td>{t.name}</td>
-                <td>{t.lesson ? "نعم" : "لا"}</td>
-                <td>{t.practice ? "نعم" : "لا"}</td>
-              </tr>
-            ))}
-          </Table>
-        </section>
-      )}
       {tab === "profile" && (
         <section className="card">
           <CardHead title={c.center.name} desc={c.center.timeZone}>
@@ -393,9 +367,6 @@ export function Setup({
             <textarea name="text" required />
           </Field>
         </Dialog>
-      )}
-      {modal === "education" && (
-        <EducationSettings c={c} close={() => setModal("")} />
       )}
       {modal === "profile" && (
         <Dialog
@@ -728,84 +699,6 @@ function RuleForm({
       >
         <MapPin size={17} />
         استخدام موقعي الحالي
-      </Button>
-    </Dialog>
-  );
-}
-function EducationSettings({ c, close }: { c: Context; close: () => void }) {
-  const [types, setTypes] = useState<MeetingType[]>(c.education.settings.types);
-  const set = (key: string, patch: Partial<MeetingType>) =>
-    setTypes(types.map((t) => (t.key === key ? { ...t, ...patch } : t)));
-  return (
-    <Dialog
-      title="التعليم والتلاوة"
-      close={close}
-      wide
-      submit={async (form) => {
-        await api(f(c, "/education/settings"), "PUT", {
-          levels: val(form, "levels")
-            .split("\n")
-            .map((s) => s.trim())
-            .filter(Boolean),
-          types,
-        });
-        await c.refresh();
-        c.notify("حُفظت إعدادات التعليم");
-      }}
-    >
-      <Field label="مستويات التلاوة، كل مستوى في سطر">
-        <textarea
-          name="levels"
-          rows={5}
-          defaultValue={c.education.settings.levels.join("\n")}
-          required
-        />
-      </Field>
-      {types.map((t) => (
-        <div className="reading-edit" key={t.key}>
-          <Field label="اسم نوع اللقاء">
-            <input
-              value={t.name}
-              onChange={(e) => set(t.key, { name: e.target.value })}
-              required
-            />
-          </Field>
-          <div className="actions">
-            <label className="check-line">
-              <input
-                type="checkbox"
-                checked={t.lesson}
-                onChange={(e) => set(t.key, { lesson: e.target.checked })}
-              />
-              درس مطلوب
-            </label>
-            <label className="check-line">
-              <input
-                type="checkbox"
-                checked={t.practice}
-                onChange={(e) => set(t.key, { practice: e.target.checked })}
-              />
-              متابعة التسميع
-            </label>
-            <Button
-              kind="ghost"
-              onClick={() => setTypes(types.filter((x) => x.key !== t.key))}
-            >
-              إزالة
-            </Button>
-          </div>
-        </div>
-      ))}
-      <Button
-        kind="outline"
-        onClick={() =>
-          setTypes([
-            ...types,
-            { key: uid(), name: "", lesson: true, practice: false },
-          ])
-        }
-      >
-        إضافة نوع لقاء
       </Button>
     </Dialog>
   );

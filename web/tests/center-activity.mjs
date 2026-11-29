@@ -48,8 +48,12 @@ try {
   const centerContext = await browser.newContext({ ...options, storageState: await manager.storageState(), viewport: { width: 390, height: 844 } });
   const workspace = await centerContext.newPage();
   await workspace.goto("/c/" + center);
+  await workspace.getByRole("button", { name: "الهيكل والفترات", exact: true }).waitFor();
+  assert.equal(await workspace.getByRole("button", { name: "التعليم والتلاوة", exact: true }).count(), 0);
   await workspace.getByRole("button", { name: "كتالوج المركز", exact: true }).click();
+  await workspace.getByRole("heading", { name: "مستويات التلاوة", exact: true }).waitFor();
   await workspace.getByRole("button", { name: "أنواع اللقاءات", exact: true }).click();
+  await workspace.getByRole("heading", { name: "لقاءات دورات التلاوة", exact: true }).waitFor();
   assert.equal(await workspace.getByRole("button", { name: "مستويات المسابقة", exact: true }).count(), 0);
   const catalogPath = local + "/education/catalog";
   const before = await call(manager, "GET", catalogPath);
