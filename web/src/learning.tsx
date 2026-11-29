@@ -18,11 +18,12 @@ import {
   base,
   clock,
   date,
-  dayOf,
   days,
   fmt,
   go,
   groupOf,
+  groupSchedule,
+  groupSlot,
   message,
   offset,
   teacherOf,
@@ -30,6 +31,7 @@ import {
   unitPath,
   type Context,
   type Group,
+  type GroupSlot,
   type Mark,
   type Meeting,
   type Span,
@@ -78,9 +80,8 @@ export async function openMeeting(c: Context, group: Group, day: string) {
   }
 }
 const next = (g: Group, today: string) =>
-  Array.from({ length: 8 }, (_, i) => offset(today, i)).find(
-    (x) => x >= g.start && (!g.end || x < g.end) && g.days.includes(dayOf(x)),
-  );
+  Array.from({ length: 7 }, (_, i) => offset(today < g.start ? g.start : today, i))
+    .find((day) => groupSlot(g, day));
 const teacherView = (c: Context) =>
   c.center.roles.includes("teacher") &&
   !c.center.roles.includes("admin") &&
@@ -94,7 +95,7 @@ const centerTime = (c: Context, now: Date) =>
     hourCycle: "h23",
   }).format(now);
 
-const inSession = (slot: Pick<Group, "from" | "to">, time: string) =>
+const inSession = (slot: Pick<GroupSlot, "from" | "to">, time: string) =>
   clock(slot.from) <= time && time < clock(slot.to);
 
 function todaySession(c: Context, group: Group, time: string) {
@@ -106,16 +107,15 @@ function todaySession(c: Context, group: Group, time: string) {
     available.find((m) => m.state !== "final" && inSession(m, time)) ??
     available.find((m) => m.state !== "final" && time < clock(m.from)) ??
     available.at(-1);
-  return {
-    meeting,
-    scheduled: !!meeting || (!meetings.length && next(group, c.people.today) === c.people.today),
-  };
+  const moved = c.education.meetings.some((m) => m.group === group.id && m.scheduledGroupDay === c.people.today);
+  const slot = meeting ?? (meetings.length || moved ? undefined : groupSlot(group, c.people.today));
+  return { meeting, slot };
 }
 
-function GroupSchedule({ g, count }: { g: Pick<Group, "from" | "to">; count: number }) {
+function GroupSchedule({ slot, count }: { slot?: Pick<GroupSlot, "from" | "to">; count: number }) {
   return (
     <div className="group-meta">
-      <span><Clock3 size={16} /><bdi>{clock(g.from)} – {clock(g.to)}</bdi></span>
+      {slot && <span><Clock3 size={16} /><bdi>{clock(slot.from)} – {clock(slot.to)}</bdi></span>}
       <span><Users size={16} />{fmt(count)} طالبًا</span>
     </div>
   );
@@ -130,15 +130,15 @@ function TeacherGroups({ c, groups, filters }: { c: Context; groups: Group[]; fi
   }, []);
   const time = centerTime(c, now);
   const entries = groups.map((g) => {
-    const { meeting, scheduled } = todaySession(c, g, time);
+    const { meeting, slot } = todaySession(c, g, time);
     const count = c.people.enrollments.filter((e) => e.group === g.id && active(e, today)).length;
-    return { g, slot: meeting ?? g, meeting, count, scheduled };
-  }).sort((a, b) => a.slot.from.localeCompare(b.slot.from));
-  const live = entries.find(({ slot, meeting, scheduled }) =>
-    scheduled && meeting?.state !== "final" && inSession(slot, time),
+    return { g, slot, meeting, count };
+  }).sort((a, b) => (a.slot?.from ?? "24:00").localeCompare(b.slot?.from ?? "24:00"));
+  const live = entries.find(({ slot, meeting }) =>
+    slot && meeting?.state !== "final" && inSession(slot, time),
   );
   const upcoming = entries.filter((entry) =>
-    entry !== live && entry.scheduled && entry.meeting?.state !== "final" && time < clock(entry.slot.from),
+    entry !== live && entry.slot && entry.meeting?.state !== "final" && time < clock(entry.slot.from),
   );
   const remaining = entries.filter((entry) => entry !== live && !upcoming.includes(entry));
   const tiles = (items: typeof entries) => items.map(({ g, slot, count }) => (
@@ -146,7 +146,7 @@ function TeacherGroups({ c, groups, filters }: { c: Context; groups: Group[]; fi
       <span>
         <small>{unitPath(c.people.units, g.unit)}</small>
         <h3>{g.name}</h3>
-        <GroupSchedule g={slot} count={count} />
+        <GroupSchedule slot={slot} count={count} />
       </span>
       <ChevronLeft size={18} />
     </a>
@@ -162,10 +162,10 @@ function TeacherGroups({ c, groups, filters }: { c: Context; groups: Group[]; fi
           <Badge value="active" text="الحصة الجارية" />
           <p>{unitPath(c.people.units, live.g.unit)}</p>
           <h2>{live.g.name}</h2>
-          <GroupSchedule g={live.slot} count={live.count} />
+          <GroupSchedule slot={live.slot} count={live.count} />
           <a className="btn light" href={"#group/" + live.g.id}>فتح لوحة الشعبة <ArrowLeft size={18} /></a>
         </section>
-      ) : !entries.some((entry) => entry.scheduled) ? (
+      ) : !entries.some((entry) => entry.slot) ? (
         <div className="card"><Empty title={groups.length ? "ما عندك حصة اليوم" : "لا توجد شعب مطابقة"} /></div>
       ) : null}
       {upcoming.length > 0 && <section><h2>لاحقًا اليوم</h2>{tiles(upcoming)}</section>}
@@ -231,6 +231,7 @@ export function Groups({
         <div className="group-grid">
           {groups.map((g) => {
             const day = next(g, c.people.today);
+            const slot = day ? groupSlot(g, day) : undefined;
             const count = c.people.enrollments.filter(
               (x) => x.group === g.id && active(x, c.people.today),
             ).length;
@@ -259,12 +260,12 @@ export function Groups({
                     <Users size={16} />
                     {fmt(count)} طالبًا
                   </span>
-                  <span>
+                  {slot && <span>
                     <Clock3 size={16} />
                     <bdi>
-                      {clock(g.from)} – {clock(g.to)}
+                      {clock(slot.from)} – {clock(slot.to)}
                     </bdi>
-                  </span>
+                  </span>}
                 </div>
                 <p>
                   {day
@@ -329,7 +330,10 @@ function GroupForm({
   const [unit, setUnit] = useState(group?.unit ?? "");
   const [teacher, setTeacher] = useState(group?.teacher ?? "");
   const [period, setPeriod] = useState(group?.period ?? "");
-  const [selected, setSelected] = useState(group?.days.map(String) ?? []);
+  const [schedule, setSchedule] = useState<GroupSlot[]>(() => group ? groupSchedule(group) : []);
+  function setTime(day: number, field: "from" | "to", value: string) {
+    setSchedule((current) => current.map((slot) => slot.day === day ? { ...slot, [field]: value } : slot));
+  }
   return (
     <Dialog
       title={group ? "تعديل الشعبة" : "إضافة شعبة"}
@@ -342,10 +346,8 @@ function GroupForm({
           period: period || null,
           start: val(form, "start"),
           end: optional(form, "end"),
-          from: val(form, "from"),
-          to: val(form, "to"),
           effective: optional(form, "effective"),
-          days: selected.map(Number),
+          schedule,
         });
         await c.refresh();
         c.notify("حُفظت الشعبة");
@@ -408,30 +410,29 @@ function GroupForm({
             />
           </Field>
         )}
-        <Field label="وقت البداية">
-          <input
-            type="time"
-            name="from"
-            defaultValue={group ? clock(group.from) : "16:00"}
-            required
-          />
-        </Field>
-        <Field label="وقت النهاية">
-          <input
-            type="time"
-            name="to"
-            defaultValue={group ? clock(group.to) : "17:30"}
-            required
-          />
-        </Field>
         <div className="field wide">
           <span>أيام الدوام</span>
           <Checks
             options={days.map((name, i) => ({ name, value: String(i) }))}
-            value={selected}
-            onChange={setSelected}
+            value={schedule.map((slot) => String(slot.day))}
+            onChange={(selected) => setSchedule((current) => selected.map(Number).sort((a, b) => a - b).map((day) =>
+              current.find((slot) => slot.day === day) ?? { day, from: "16:00", to: "17:30" }))}
           />
+          {!schedule.length && <small>اختر أيام الدوام لتحديد وقت كل يوم.</small>}
         </div>
+        {schedule.map((slot) => (
+          <fieldset className="group-day-hours wide" key={slot.day}>
+            <legend>{days[slot.day]}</legend>
+            <Field label="وقت البداية">
+              <input type="time" value={clock(slot.from)} required
+                onChange={(event) => setTime(slot.day, "from", event.target.value)} />
+            </Field>
+            <Field label="وقت النهاية">
+              <input type="time" value={clock(slot.to)} required
+                onChange={(event) => setTime(slot.day, "to", event.target.value)} />
+            </Field>
+          </fieldset>
+        ))}
       </div>
     </Dialog>
   );
@@ -460,7 +461,7 @@ export function GroupDetail({ c, id }: { c: Context; id: string }) {
       m.state !== "cancelled",
   );
   const marks = recent.flatMap((x) => x.marks);
-  const { meeting: todayMeeting, scheduled: hasSession } = todaySession(c, group, centerTime(c, new Date()));
+  const { meeting: todayMeeting, slot: todaySlot } = todaySession(c, group, centerTime(c, new Date()));
   return (
     <>
       <PageHead
@@ -480,13 +481,13 @@ export function GroupDetail({ c, id }: { c: Context; id: string }) {
       </PageHead>
       <section className="group-hero">
         <p>{date(c.people.today, true)}</p>
-        <h2>{hasSession ? "حصة اليوم" : "دوام الشعبة"}</h2>
-        <GroupSchedule g={todayMeeting ?? group} count={students.length} />
+        <h2>{todaySlot ? "حصة اليوم" : "دوام الشعبة"}</h2>
+        <GroupSchedule slot={todaySlot} count={students.length} />
         {todayMeeting ? (
           <a className="btn light" href={"#meeting/" + todayMeeting.id}>
             {todayMeeting.state === "final" ? "عرض الكشف المحفوظ" : "فتح كشف الحصة"} <ArrowLeft size={18} />
           </a>
-        ) : hasSession && editGroup(c, group) ? (
+        ) : todaySlot && editGroup(c, group) ? (
           <Button kind="light" onClick={() => void openMeeting(c, group, c.people.today)}>
             فتح حصة اليوم <ArrowLeft size={18} />
           </Button>
@@ -519,16 +520,7 @@ export function GroupDetail({ c, id }: { c: Context; id: string }) {
         />
       </div>
       <div className="card">
-        <CardHead
-          title="دوام الشعبة"
-          desc={
-            group.days.map((x) => days[x]).join("، ") +
-            " · " +
-            clock(group.from) +
-            " – " +
-            clock(group.to)
-          }
-        >
+        <CardHead title="دوام الشعبة">
           <Select
             options={[
               { value: "7", name: "آخر 7 أيام" },
@@ -539,6 +531,15 @@ export function GroupDetail({ c, id }: { c: Context; id: string }) {
             onChange={setRange}
           />
         </CardHead>
+        <Table headers={["اليوم", "البداية", "النهاية"]}>
+          {groupSchedule(group).map((slot) => (
+            <tr key={slot.day}>
+              <td>{days[slot.day]}</td>
+              <td><bdi>{clock(slot.from)}</bdi></td>
+              <td><bdi>{clock(slot.to)}</bdi></td>
+            </tr>
+          ))}
+        </Table>
       </div>
       <Tabs
         value={tab}

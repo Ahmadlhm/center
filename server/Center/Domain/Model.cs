@@ -48,7 +48,9 @@ public record AndroidAttendanceChallenge(Guid Id, Guid Account, Guid Center, Gui
 public record Unit(Guid Id, string Name, string Kind, Guid? Parent, bool Active = true);
 public record UnitPlacement(Guid Unit, Guid? Parent, DateOnly Effective);
 public record Period(Guid Id, string Name, DateOnly Start, DateOnly End);
-public record Group(Guid Id, string Name, Guid? Unit, Guid Teacher, Guid? Period, DateOnly Start, DateOnly? End, DayOfWeek[] Days, TimeOnly From, TimeOnly To);
+public record Group(Guid Id, string Name, Guid? Unit, Guid Teacher, Guid? Period, DateOnly Start, DateOnly? End,
+    DayOfWeek[] Days, TimeOnly From, TimeOnly To, GroupSlot[]? Schedule = null);
+public record GroupSlot(DayOfWeek Day, TimeOnly From, TimeOnly To);
 public record GroupHistory(Group Group, DateOnly Effective);
 public record Student(Guid Id, string Number, string Name, DateOnly? Birth, string Contact, VerseSpan[] Baseline, string? Estimated);
 public record Enrollment(Guid Student, Guid Group, DateOnly Start, DateOnly? End);

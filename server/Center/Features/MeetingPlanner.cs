@@ -21,15 +21,15 @@ public sealed class MeetingPlanner(State store, ILogger<MeetingPlanner> logger) 
                     var today = Rules.Today(center.TimeZone);
                     var people = await store.Read<PeopleData>(Module.People, center.Id);
                     var groups = people.Groups.Select(g => people.GroupAt(g.Id, today)).OfType<Group>()
-                        .Where(g => g.Active(today) && g.Days.Contains(today.DayOfWeek)).ToArray();
+                        .Select(group => (Group: group, Slot: group.SlotOn(today))).Where(x => x.Slot is not null).ToArray();
                     if (groups.Length == 0) continue;
                     var snapshot = await store.Read<EducationData>(Module.Education, center.Id);
-                    if (groups.All(g => Education.HasGroupDay(snapshot, g.Id, today))) continue;
+                    if (groups.All(x => Education.HasGroupDay(snapshot, x.Group.Id, today))) continue;
                     await store.Change<EducationData, bool>(Module.Education, center.Id, data =>
                     {
-                        foreach (var group in groups.Where(g => !Education.HasGroupDay(data, g.Id, today)))
+                        foreach (var (group, slot) in groups.Where(x => !Education.HasGroupDay(data, x.Group.Id, today)))
                         {
-                            var meeting = Education.ForGroup(group, today, people, data, catalog);
+                            var meeting = Education.ForGroup(group, slot!, today, people, data, catalog);
                             data.Meetings.Add(meeting);
                             data.Audit.Add(new(DateTimeOffset.UtcNow, Guid.Empty, "meeting.auto-schedule", meeting.Id.ToString()));
                         }

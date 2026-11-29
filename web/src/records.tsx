@@ -6,6 +6,7 @@ import {
   date,
   go,
   groupOf,
+  groupSlot,
   message,
   studentOf,
   type Group,
@@ -65,6 +66,11 @@ export function MeetingForm({
   );
   const [lesson, setLesson] = useState("");
   const [practice, setPractice] = useState("");
+  function hoursOn(day: string) {
+    const slot = defaults && groupSlot(defaults, day);
+    return { from: clock(slot?.from ?? "16:00"), to: clock(slot?.to ?? "17:30") };
+  }
+  const [hours, setHours] = useState(() => hoursOn(c.people.today));
   return (
     <Dialog
       title={replaces ? "لقاء تعويضي" : "جدولة لقاء"}
@@ -93,6 +99,7 @@ export function MeetingForm({
             type="date"
             name="date"
             defaultValue={c.people.today}
+            onChange={defaults ? (event) => setHours(hoursOn(event.target.value)) : undefined}
             required
           />
         </Field>
@@ -110,7 +117,8 @@ export function MeetingForm({
           <input
             type="time"
             name="from"
-            defaultValue={clock(defaults?.from ?? "16:00")}
+            value={hours.from}
+            onChange={(event) => setHours({ ...hours, from: event.target.value })}
             required
           />
         </Field>
@@ -118,7 +126,8 @@ export function MeetingForm({
           <input
             type="time"
             name="to"
-            defaultValue={clock(defaults?.to ?? "17:30")}
+            value={hours.to}
+            onChange={(event) => setHours({ ...hours, to: event.target.value })}
             required
           />
         </Field>
