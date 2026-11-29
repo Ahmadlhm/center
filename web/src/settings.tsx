@@ -13,6 +13,7 @@ import {
   type Context,
   type Period,
   type Rule,
+  type RoleOption,
   type Staff,
   type Unit,
 } from "./model";
@@ -703,7 +704,7 @@ function RuleForm({
     </Dialog>
   );
 }
-export function StaffPage({ c }: { c: Context }) {
+export function StaffPage({ c, assignableRoles }: { c: Context; assignableRoles: RoleOption[] }) {
   const [invite, setInvite] = useState(false);
   const [token, setToken] = useState("");
   const [credentials, setCredentials] = useState<IssuedCredentials>();
@@ -713,6 +714,7 @@ export function StaffPage({ c }: { c: Context }) {
   const [activeStaff, setActiveStaff] = useState<Staff>();
   const [roles, setRoles] = useState<string[]>([]);
   const [units, setUnits] = useState<string[]>([]);
+  const needsUnits = assignableRoles.some((role) => roles.includes(role.id) && role.grants.includes("manager"));
   return (
     <>
       <PageHead
@@ -722,7 +724,7 @@ export function StaffPage({ c }: { c: Context }) {
         <Button
           onClick={() => {
             setActiveStaff(undefined);
-            setRoles(["teacher"]);
+            setRoles(assignableRoles.some((role) => role.id === "teacher") ? ["teacher"] : []);
             setUnits([]);
             setInvite(true);
           }}
@@ -739,7 +741,7 @@ export function StaffPage({ c }: { c: Context }) {
                 {s.name}
                 {s.email && <small className="staff-email"><bdi dir="ltr">{s.email}</bdi></small>}
               </td>
-              <td>{s.roles.map((x) => roleLabel([x])).join("، ")}</td>
+              <td>{(s.roleNames ?? s.roles.map((x) => roleLabel([x]))).join("، ")}</td>
               <td>
                 {s.units.map((x) => unitPath(c.people.units, x)).join("، ") ||
                   "—"}
@@ -757,7 +759,7 @@ export function StaffPage({ c }: { c: Context }) {
                       kind="outline"
                       onClick={() => {
                         setActiveStaff(s);
-                        setRoles(s.roles);
+                        setRoles(s.assignedRoles ?? s.roles);
                         setUnits(s.units);
                         setInvite(true);
                       }}
@@ -849,13 +851,10 @@ export function StaffPage({ c }: { c: Context }) {
             <Checks
               value={roles}
               onChange={setRoles}
-              options={(c.user.platform ? ["center-config", "admin", "manager", "teacher"] : ["admin", "manager", "teacher"]).map((x) => ({
-                value: x,
-                name: roleLabel([x]),
-              }))}
+              options={assignableRoles.map((role) => ({ value: role.id, name: role.name }))}
             />
           </div>
-          {roles.includes("manager") && (
+          {needsUnits && (
             <div className="field">
               <span>الوحدات المسندة إلى المدير</span>
               <Checks
