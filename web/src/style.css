@@ -971,7 +971,7 @@ td input {
   padding: 3px 16px 13px;
   flex-wrap: wrap;
 }
-.info-strip span,
+.info-strip > span,
 .info-strip > b,
 .level-strip span {
   display: inline-flex;

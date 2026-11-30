@@ -38,6 +38,15 @@ public static class Education
     internal static string TajweedKind(string kind, MeetingType[] types) =>
         types.Any(x => x.Key == kind) ? kind : types.FirstOrDefault(x => x.Key == "tajweed-practical")?.Key ?? types.First().Key;
 
+    private static int RecitationMinimum(PeopleData people, Meeting meeting) =>
+        meeting.State == "open" && meeting.Group is Guid group
+            ? people.GroupRecitationMinimums.GetValueOrDefault(group)
+            : meeting.MinimumRecitationPages ?? 0;
+
+    private static bool BelowRecitationMinimum(Mark mark, int? minimum) =>
+        minimum is > 0 && mark is { Status: "present", Practice: "done" } &&
+        Catalog.Mushaf.Track().Add(mark.Readings.Where(x => x.Result == "passed").Select(x => x.Span)).Pages < minimum.Value;
+
     public static void Map(WebApplication app)
     {
         var g = app.MapGroup("/api/centers/{center:guid}/education");
@@ -85,7 +94,9 @@ public static class Education
                 .Select(x =>
                 {
                     var mark = x.Marks.Single(mark => mark.Student == id);
-                    return new { x.Id, x.Date, x.Group, x.Course, mark = IsRecitation(data, x) ? mark with { Readings = [], Practice = null } : mark };
+                    if (IsRecitation(data, x)) mark = mark with { Readings = [], Practice = null };
+                    return new { x.Id, x.Date, x.Group, x.Course, x.State, meeting = x, mark,
+                        belowRecitationMinimum = x.State == "final" && BelowRecitationMinimum(mark, x.MinimumRecitationPages) };
                 }).ToArray();
             var memorization = Catalog.Mushaf.Track();
             var baseline = memorization.Add(student.Baseline);
@@ -94,14 +105,26 @@ public static class Education
             var visibleMemorization = baseline;
             var progress = records.Select(r => new
             {
-                r.Id, r.Date, r.Group, r.Course, r.mark,
+                r.Id, r.Date, r.Group, r.Course, r.mark, r.belowRecitationMinimum,
                 added = memorization.Add(r.mark.Readings.Where(x => x is { Kind: "new", Result: "passed" }).Select(x => x.Span))
             }).Where(r => visible is null || visible.Contains(r.Id)).ToArray();
             if (!full)
                 visibleMemorization = new(baseline.Juz + progress.Sum(x => x.added.Juz), baseline.Pages + progress.Sum(x => x.added.Pages));
+            var month = new DateOnly(today.Year, today.Month, 1);
+            var monthlyRecords = records.Where(r => r.Group.HasValue && r.State == "final" && r.Date >= month && r.Date <= today &&
+                actor.CanSee(people, r.meeting) && Filter(actor, people, r.meeting, today).Roster.Contains(id)).ToArray();
+            var rule = people.At(today);
             return new
             {
                 student = profile, memorized = full ? memorization.Total : visibleMemorization, baseline, progress,
+                monthly = new
+                {
+                    month,
+                    absenceDays = monthlyRecords.Where(r => r.mark.Status == "absent").Select(r => r.Date).Distinct().Count(),
+                    unpreparedDays = monthlyRecords.Where(r => r.mark is { Status: "present" } &&
+                        (r.mark.Practice == "skip" || r.belowRecitationMinimum)).Select(r => r.Date).Distinct().Count(),
+                    rule.MonthlyAbsenceLimit, rule.MonthlyUnpreparedLimit
+                },
                 enrollments = people.Enrollments.Where(x => x.Student == id && (full || people.GroupAt(x.Group, x.Start) is { } group && people.InScope(group.Unit, actor.Units))).Select(x => new { x.Group, x.Start, x.End, name = people.Groups.Find(g => g.Id == x.Group)?.Name }),
                 grades = data.Grades.Where(x => x.Student == id && (full || data.Courses.Any(course => course.Id == x.Course && CanSeeCourse(actor, people, course)))).Select(x => new { x.Course, x.State, x.Date, name = data.Courses.Find(c => c.Id == x.Course)?.Name }),
                 followUps = data.FollowUps.Where(x => x.Student == id && (full || people.GroupAt(x.Group, x.Due) is { } group && people.InScope(group.Unit, actor.Units))),
@@ -218,8 +241,9 @@ public static class Education
                 Kind = meeting.TypeSnapshot?.Key ?? TajweedKind(meeting.Kind, types),
                 Marks = meeting.Marks.Select(x => x with { Readings = [], Practice = null }).ToArray()
             };
+            var minimumRecitationPages = types.Any(t => t.Key == meeting.Kind && t.Practice) ? RecitationMinimum(people, meeting) : 0;
             return new { meeting, students = people.Students.Where(x => meeting.Roster.Contains(x.Id)).Select(x => new { x.Id, x.Name, x.Number }),
-                types, attendanceWindow = Work.ClassAttendanceWindow(actor, info, meeting) };
+                types, minimumRecitationPages, attendanceWindow = Work.ClassAttendanceWindow(actor, info, meeting) };
         });
         g.MapPut("/meetings/{id:guid}", async (Guid center, Guid id, SaveMeeting input, State store, HttpContext http) =>
         {
@@ -272,7 +296,8 @@ public static class Education
                 var revised = old.State == "final";
                 var reason = revised ? Rules.Required(input.Reason, 500) : null;
                 Rules.Require(!revised || complete, "يجب أن يظل الكشف مكتملًا بعد التصحيح.");
-                var updated = old with { Marks = marks, Lesson = lesson, LessonCourse = lessonCourse, State = input.Finalize || revised ? "final" : "open", Version = old.Version + 1 };
+                var updated = old with { Marks = marks, Lesson = lesson, LessonCourse = lessonCourse, State = input.Finalize || revised ? "final" : "open", Version = old.Version + 1,
+                    MinimumRecitationPages = !revised && input.Finalize && type.Practice && old.Group.HasValue ? RecitationMinimum(people, old) : old.MinimumRecitationPages };
                 data.Meetings.Upsert(x => x.Id == id, updated);
                 data.Audit.Log(actor, revised ? "meeting.correct" : "meeting.record", id, reason);
                 return updated;

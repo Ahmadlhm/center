@@ -303,6 +303,13 @@ type StudentData = {
   student: Student;
   memorized: Memorization;
   baseline: Memorization;
+  monthly?: {
+    month: string;
+    absenceDays: number;
+    unpreparedDays: number;
+    monthlyAbsenceLimit: number | null;
+    monthlyUnpreparedLimit: number | null;
+  };
   progress: {
     id: string;
     date: string;
@@ -310,6 +317,7 @@ type StudentData = {
     course: string | null;
     mark: Mark;
     added: Memorization;
+    belowRecitationMinimum?: boolean;
   }[];
   enrollments: {
     group: string;
@@ -334,6 +342,16 @@ type StudentData = {
     rank: number | null;
   }[];
 };
+function MonthlyDays({ label, days, limit }: { label: string; days: number; limit: number | null }) {
+  return (
+    <span>
+      {label} <b>{fmt(days)} يوم</b>
+      {limit !== null && <> من {fmt(limit)} مسموح</>}
+      {limit !== null && days > limit && <> <Badge value="absent" text="تجاوز الحد" /></>}
+    </span>
+  );
+}
+
 export function StudentDetail({ c, id }: { c: Context; id: string }) {
   const [data, setData] = useState<StudentData>();
   const [error, setError] = useState("");
@@ -355,6 +373,7 @@ export function StudentDetail({ c, id }: { c: Context; id: string }) {
       <Empty title="جارٍ تحميل ملف الطالب…" />
     );
   const s = data.student;
+  const monthly = data.monthly;
   const groups = data.enrollments.filter((e) =>
     active({ student: id, ...e }, c.people.today),
   );
@@ -432,6 +451,20 @@ export function StudentDetail({ c, id }: { c: Context; id: string }) {
           { value: "info", name: "الانتساب والبيانات" },
         ]}
       />
+      {tab === "progress" && monthly && (
+        <div className="card">
+          <CardHead
+            title={"متابعة الشهر · " + new Intl.DateTimeFormat("ar-JO-u-nu-latn", {
+              year: "numeric", month: "long", timeZone: "UTC",
+            }).format(new Date(monthly.month + "T12:00:00Z"))}
+            desc={admin(c) ? "أيام الحصص المعتمدة في المركز" : "أيام الحصص المعتمدة المتاحة لحسابك"}
+          />
+          <div className="info-strip">
+            <MonthlyDays label="الغياب دون عذر" days={monthly.absenceDays} limit={monthly.monthlyAbsenceLimit} />
+            <MonthlyDays label="الحضور دون تسميع كافٍ" days={monthly.unpreparedDays} limit={monthly.monthlyUnpreparedLimit} />
+          </div>
+        </div>
+      )}
       {tab === "progress" && (
         <div className="card">
           {data.progress.length ? (
@@ -459,6 +492,7 @@ export function StudentDetail({ c, id }: { c: Context; id: string }) {
                       )
                       .join("، ") ||
                       (r.mark.practice === "skip" ? "لم يسمّع" : "—")}
+                    {r.belowRecitationMinimum && <small className="subline">تسميع دون الحد الأدنى</small>}
                   </td>
                   <td>
                     {r.added.juz || r.added.pages ? amountLabel(r.added) : "—"}

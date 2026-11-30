@@ -26,7 +26,8 @@ public static class People
             var students = data.Students.Where(x => x.ArchivedOn is null && (actor.Admin || enrollments.Any(e => e.Student == x.Id))).ToArray();
             var units = actor.Admin ? data.Units : data.Units.Where(x => groups.Any(group => data.InScope(group.Unit, [x.Id])) || data.InScope(x.Id, actor.Units)).ToList();
             var archivedStudents = actor.Admin ? data.Students.Where(x => x.ArchivedOn is not null).Select(x => new { x.Id, x.Name }).ToArray() : [];
-            return new { groups, enrollments, students, archivedStudents, units, data.Periods, rules = actor.Admin ? data.Rules : [], rule = data.At(today), data.Policies, today };
+            var groupRecitationMinimums = groups.ToDictionary(x => x.Id, x => data.GroupRecitationMinimums.GetValueOrDefault(x.Id));
+            return new { groups, enrollments, students, archivedStudents, units, data.Periods, rules = actor.Admin ? data.Rules : [], rule = data.At(today), data.Policies, groupRecitationMinimums, today };
         });
         g.MapGet("/configuration", async (Guid center, State store, HttpContext http) =>
         {
@@ -119,6 +120,22 @@ public static class People
                 data.GroupHistory.Upsert(x => x.Group.Id == id && x.Effective == effective, new(group, effective));
                 data.Audit.Log(actor, "group.save", id);
                 return group;
+            });
+        });
+        g.MapPut("/groups/{id:guid}/recitation-minimum", async (Guid center, Guid id, RecitationMinimumInput input, State store, HttpContext http) =>
+        {
+            var (actor, info) = await Identity.Context(store, http, center);
+            var today = Rules.Today(info.TimeZone);
+            Rules.Require(input.Pages is >= 0 && input.Pages <= Catalog.Mushaf.PageCount,
+                $"أدخل عدد صفحات بين ٠ و{Catalog.Mushaf.PageCount}.");
+            return await store.Change<PeopleData, RecitationMinimumInput>(Module.People, center, data =>
+            {
+                var group = data.GroupAt(id, today);
+                Rules.Require(actor.Teacher && group is not null && group.Active(today) && group.Teacher == actor.Id,
+                    "تحديد الحد الأدنى للتسميع متاح للمعلّم المكلّف بهذه الشعبة.", 403);
+                data.GroupRecitationMinimums[id] = input.Pages!.Value;
+                data.Audit.Log(actor, "group.recitation.minimum", id);
+                return input;
             });
         });
         g.MapGet("/students/next-number", async (Guid center, State store, HttpContext http) =>
@@ -288,6 +305,7 @@ public static class People
     private static void ValidateRule(Rule input) =>
         Rules.Require(input.GroupLimit is >= 1 and <= 30 &&
             input.CloseHours is >= 1 and <= 720 && input.OpenMinutes is >= 0 and <= 120 && input.LateMinutes is >= 0 and <= 720 &&
+            (input.MonthlyAbsenceLimit is null or (>= 0 and <= 31)) && (input.MonthlyUnpreparedLimit is null or (>= 0 and <= 31)) &&
             input.Radius is >= 10 and <= 10000 && input.Accuracy is >= 5 and <= 1000 &&
             ((input.Latitude is null && input.Longitude is null) || (input.Latitude is >= -90 and <= 90 && input.Longitude is >= -180 and <= 180)), "راجع حدود قواعد الدوام والتسجيل.");
 
@@ -338,6 +356,7 @@ public static class People
     public record GroupInput(string Name, Guid? Unit, Guid Teacher, Guid? Period, DateOnly Start, DateOnly? End,
         DayOfWeek[]? Days, TimeOnly? From, TimeOnly? To, DateOnly? Effective, GroupSlotInput?[]? Schedule);
     public record GroupSlotInput(DayOfWeek? Day, TimeOnly? From, TimeOnly? To);
+    public record RecitationMinimumInput(int? Pages);
 
     private static GroupSlot[] GroupSchedule(GroupInput input)
     {
