@@ -29,5 +29,5 @@ COPY logo.png /logo.png
 RUN npm run build
 
 FROM nginx:alpine AS web
-COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
+COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=frontend /src/dist /usr/share/nginx/html
