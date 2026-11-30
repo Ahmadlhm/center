@@ -31,6 +31,9 @@ export type Student = {
   contact: string;
   baseline: Span[];
   estimated?: string;
+  estimatedJuz?: number | null;
+  baselineJuz?: number[] | null;
+  archivedOn?: string | null;
 };
 export type Enrollment = {
   student: Key;
@@ -63,6 +66,7 @@ export type People = {
   units: Unit[];
   groups: Group[];
   students: Student[];
+  archivedStudents?: Pick<Student, "id" | "name">[];
   enrollments: Enrollment[];
   periods: Period[];
   rule: Rule;
@@ -361,7 +365,8 @@ export const message = (error: unknown) =>
 export const groupOf = (ctx: Context, id: Key | null) =>
   ctx.people.groups.find((x) => x.id === id)?.name ?? "—";
 export const studentOf = (ctx: Context, id: Key | null) =>
-  ctx.people.students.find((x) => x.id === id)?.name ?? "—";
+  ctx.people.students.find((x) => x.id === id)?.name ??
+  ctx.people.archivedStudents?.find((x) => x.id === id)?.name ?? "—";
 export const teacherOf = (ctx: Context, id: Key | null) =>
   ctx.staff.find((x) => x.id === id)?.name ?? "—";
 export const courseOf = (ctx: Context, id: Key | null) =>

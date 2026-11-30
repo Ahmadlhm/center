@@ -7,10 +7,13 @@ public sealed class MushafLayout
     private readonly Dictionary<int, (int Juz, int Page)> verseLocations = [];
     private readonly int[] juzLengths;
     private readonly int[] pageLengths;
+    private readonly Dictionary<int, VerseSpan[]> juzSpans;
+    private readonly int[] juzNumbers;
 
     public MushafLayout(PlatformCatalog reference)
     {
         var juzStarts = Starts(reference.Juz);
+        juzNumbers = reference.Juz.OrderBy(part => part.Number).Select(part => part.Number).ToArray();
         var pageStarts = Starts(reference.Pages);
         juzLengths = new int[juzStarts.Length];
         pageLengths = new int[pageStarts.Length];
@@ -26,6 +29,32 @@ public sealed class MushafLayout
                 juzLengths[juz]++;
                 pageLengths[page]++;
             }
+        juzSpans = verseLocations.GroupBy(verse => verse.Value.Juz)
+            .ToDictionary(part => juzNumbers[part.Key], part => ToSpans(part.Select(verse => verse.Key)));
+    }
+
+    public IEnumerable<VerseSpan> InJuz(IEnumerable<int> parts) => parts.SelectMany(part => juzSpans[part]);
+
+    public VerseSpan[] PartialSpans(IEnumerable<VerseSpan> baseline, IEnumerable<int> completeParts)
+    {
+        var excluded = completeParts.ToHashSet();
+        return ToSpans(baseline.SelectMany(Rules.Verses).Where(verse =>
+            verseLocations.TryGetValue(verse, out var location) && !excluded.Contains(juzNumbers[location.Juz])));
+    }
+
+    private static VerseSpan[] ToSpans(IEnumerable<int> verses)
+    {
+        var spans = new List<VerseSpan>();
+        foreach (var verse in verses.Distinct().Order())
+        {
+            var surah = verse / 1000;
+            var ayah = verse % 1000;
+            if (spans.Count > 0 && spans[^1] is var last && last.Surah == surah && last.To + 1 == ayah)
+                spans[^1] = last with { To = ayah };
+            else
+                spans.Add(new(surah, ayah, ayah));
+        }
+        return spans.ToArray();
     }
 
     private static int[] Starts(QuranPartition[] partitions) =>
@@ -40,6 +69,7 @@ public sealed class MushafLayout
         private readonly HashSet<int> seen = [];
 
         public MemorizationAmount Total { get; private set; }
+        public int[] CompletedJuz() => layout.juzNumbers.Where((_, index) => juzCounts[index] == layout.juzLengths[index]).ToArray();
 
         public MemorizationAmount Add(IEnumerable<VerseSpan> spans)
         {

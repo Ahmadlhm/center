@@ -23,9 +23,10 @@ public static class People
             var groups = data.Groups.Select(group => data.GroupAt(group.Id, today) ?? (actor.Admin ? group : null))
                 .OfType<Group>().Where(group => actor.CanSee(data, group)).ToArray();
             var enrollments = data.Enrollments.Where(x => groups.Any(group => group.Id == x.Group) && (actor.Admin || x.Active(today))).ToArray();
-            var students = data.Students.Where(x => actor.Admin || enrollments.Any(e => e.Student == x.Id)).ToArray();
+            var students = data.Students.Where(x => x.ArchivedOn is null && (actor.Admin || enrollments.Any(e => e.Student == x.Id))).ToArray();
             var units = actor.Admin ? data.Units : data.Units.Where(x => groups.Any(group => data.InScope(group.Unit, [x.Id])) || data.InScope(x.Id, actor.Units)).ToList();
-            return new { groups, enrollments, students, units, data.Periods, rules = actor.Admin ? data.Rules : [], rule = data.At(today), data.Policies, today };
+            var archivedStudents = actor.Admin ? data.Students.Where(x => x.ArchivedOn is not null).Select(x => new { x.Id, x.Name }).ToArray() : [];
+            return new { groups, enrollments, students, archivedStudents, units, data.Periods, rules = actor.Admin ? data.Rules : [], rule = data.At(today), data.Policies, today };
         });
         g.MapGet("/configuration", async (Guid center, State store, HttpContext http) =>
         {
@@ -134,11 +135,12 @@ public static class People
             var (actor, info) = await Identity.Context(store, http, center);
             actor.Admin();
             Rules.Require(input.Birth is null || input.Birth <= Rules.Today(info.TimeZone), "تاريخ الميلاد في المستقبل.");
-            var catalog = await Catalog.Read(store);
+            var parts = RequiredBaseline(input);
             return await store.Change<PeopleData, Student>(Module.People, center, data =>
             {
                 var old = data.Students.Find(x => x.Id == id);
-                var student = SaveStudent(data, catalog, id, input, old);
+                Rules.Require(old?.ArchivedOn is null, "الطالب مؤرشف.", 409);
+                var student = SaveStudent(data, id, input, parts, old);
                 data.Students.Upsert(x => x.Id == id, student);
                 data.Audit.Log(actor, "student.save", id);
                 return student;
@@ -153,7 +155,7 @@ public static class People
             var name = Rules.Required(details.Name);
             var day = Rules.Today(info.TimeZone);
             Rules.Require(details.Birth is null || details.Birth <= day, "تاريخ الميلاد في المستقبل.");
-            var catalog = await Catalog.Read(store);
+            var parts = RequiredBaseline(details);
             return await store.Change<PeopleData, Student>(Module.People, center, data =>
             {
                 Rules.Require(CanRegisterStudent(actor, data.GroupAt(input.Group, day), day), "اختر شعبة نشطة مكلّفًا بها.", 403);
@@ -164,16 +166,38 @@ public static class People
                         entry.Target == id.ToString() && entry.Reason == input.Group.ToString()) &&
                         data.Enrollments.Any(entry => entry.Student == id && entry.Group == input.Group && entry.Active(day)) &&
                         previous.Name == name && previous.Birth == details.Birth && previous.Contact == (details.Contact?.Trim() ?? "") &&
-                        previous.Estimated == details.Estimated && previous.Baseline.SequenceEqual(details.Baseline ?? []),
+                        previous.ArchivedOn is null && previous.EstimatedJuz == details.EstimatedJuz &&
+                        previous.BaselineJuz?.SequenceEqual(parts) == true,
                         "هذا الطالب مسجّل بالفعل.", 409);
                     return previous;
                 }
-                var student = SaveStudent(data, catalog, id, details);
+                var student = SaveStudent(data, id, details, parts);
                 data.Students.Add(student);
                 data.Enrollments.Add(new(student.Id, input.Group, day, null));
                 data.Audit.Log(actor, "student.register", id, input.Group.ToString());
                 return student;
             });
+        });
+        g.MapDelete("/students/{id:guid}", async (Guid center, Guid id, State store, HttpContext http) =>
+        {
+            var (actor, info) = await Identity.Context(store, http, center);
+            actor.Admin();
+            var day = Rules.Today(info.TimeZone);
+            await store.Change<PeopleData, bool>(Module.People, center, data =>
+            {
+                var student = Rules.Found(data.Students.Find(x => x.Id == id));
+                if (student.ArchivedOn is not null) return false;
+                data.Students.Upsert(x => x.Id == id, student with { ArchivedOn = day });
+                for (var i = 0; i < data.Enrollments.Count; i++)
+                {
+                    var enrollment = data.Enrollments[i];
+                    if (enrollment.Student == id && (enrollment.End is null || enrollment.End > day))
+                        data.Enrollments[i] = enrollment with { End = enrollment.Start > day ? enrollment.Start : day };
+                }
+                data.Audit.Log(actor, "student.archive", id);
+                return true;
+            });
+            return Results.NoContent();
         });
         g.MapPost("/students/{id:guid}/enrollment", async (Guid center, Guid id, EnrollInput input, State store, HttpContext http) =>
         {
@@ -183,7 +207,7 @@ public static class People
             Rules.Require(input.Group != input.CloseGroup, "اختر شعبتين مختلفتين للنقل، أو شعبة واحدة للتسجيل أو الإنهاء.");
             return await store.Change<PeopleData, object>(Module.People, center, data =>
             {
-                Rules.Found(data.Students.Find(x => x.Id == id));
+                Rules.Found(data.Students.Find(x => x.Id == id && x.ArchivedOn is null));
                 if (input.CloseGroup is Guid old)
                 {
                     var current = Rules.Found(data.Enrollments.Find(x => x.Student == id && x.Group == old && x.Active(input.Start)));
@@ -353,15 +377,30 @@ public static class People
     private static bool CanRegisterStudent(Actor actor, Group? group, DateOnly day) =>
         group is not null && group.Active(day) && (actor.Admin || (actor.Teacher && group.Teacher == actor.Id));
 
-    private static Student SaveStudent(PeopleData data, PlatformCatalog catalog, Guid id, StudentInput input, Student? existing = null)
+    private static int[] RequiredBaseline(StudentInput input)
     {
-        foreach (var span in input.Baseline ?? [])
-            if (existing is null || !existing.Baseline.Contains(span)) catalog.Validate(span);
-        return new(id, existing?.Number ?? AllocateNumber(data), Rules.Required(input.Name), input.Birth,
-            input.Contact?.Trim() ?? "", input.Baseline ?? [], input.Estimated);
+        Rules.Require(input.EstimatedJuz is >= 0 and <= 30, "أدخل عدد الأجزاء المحفوظة من ٠ إلى ٣٠.");
+        Rules.Require(input.BaselineJuz is { } parts && parts.Length == input.EstimatedJuz &&
+            parts.All(part => part is >= 1 and <= 30) && parts.Distinct().Count() == parts.Length,
+            "حدّد الأجزاء المحفوظة بحيث يطابق عددها رصيد الحفظ.");
+        return input.BaselineJuz!.Order().ToArray();
     }
 
-    public record StudentInput(string? Number, string Name, DateOnly? Birth, string? Contact, VerseSpan[]? Baseline, string? Estimated);
+    private static Student SaveStudent(PeopleData data, Guid id, StudentInput input, int[] parts, Student? existing = null)
+    {
+        var prior = existing?.LegacyBaseline ?? [];
+        if (existing is { BaselineJuz: null, Baseline.Length: > 0 })
+        {
+            var progress = Catalog.Mushaf.Track();
+            progress.Add(existing.Baseline);
+            prior = Catalog.Mushaf.PartialSpans(existing.Baseline, progress.CompletedJuz());
+        }
+        return new(id, existing?.Number ?? AllocateNumber(data), Rules.Required(input.Name), input.Birth,
+            input.Contact?.Trim() ?? "", prior.Concat(Catalog.Mushaf.InJuz(parts)).ToArray(), null,
+            input.EstimatedJuz, parts, prior.Length == 0 ? null : prior);
+    }
+
+    public record StudentInput(string? Number, string Name, DateOnly? Birth, string? Contact, int? EstimatedJuz, int[]? BaselineJuz);
     public record GroupStudentInput(Guid Group, StudentInput Student);
     public record EnrollInput(Guid? Group, Guid? CloseGroup, DateOnly Start);
     public record ImportCommit(Actor Actor, Guid Batch, StudentInput[] Rows);

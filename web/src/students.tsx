@@ -1,4 +1,3 @@
-import { SpanInputs, SpanPicker } from "./span-picker";
 import { useEffect, useState } from "react";
 import {
   BookOpen,
@@ -23,7 +22,6 @@ import {
   type Context,
   type Group,
   type Mark,
-  type Span,
   type Student,
 } from "./model";
 import {
@@ -31,6 +29,7 @@ import {
   Badge,
   Button,
   CardHead,
+  Checks,
   Dialog,
   Empty,
   ErrorBox,
@@ -169,6 +168,14 @@ export function Students({ c }: { c: Context }) {
     </>
   );
 }
+function initialJuzCount(student?: Student): string {
+  if (student?.estimatedJuz != null) return String(student.estimatedJuz);
+  const estimate = student?.estimated?.replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) & 15));
+  const count = estimate?.match(/^\s*(\d+)/)?.[1];
+  if (count != null && Number(count) <= 30) return String(Number(count));
+  return student?.baselineJuz?.length ? String(student.baselineJuz.length) : "";
+}
+
 export function StudentForm({
   c,
   student,
@@ -182,7 +189,8 @@ export function StudentForm({
   fromGroup?: boolean;
   close: () => void;
 }) {
-  const [baseline, setBaseline] = useState<Span[]>(student?.baseline ?? []);
+  const [juzCount, setJuzCount] = useState(() => initialJuzCount(student));
+  const [parts, setParts] = useState(() => student?.baselineJuz?.map(String) ?? []);
   const [id] = useState(() => student?.id ?? uid());
   const [suggestion, setSuggestion] = useState("");
   const register = !student && (fromGroup || !admin(c));
@@ -201,12 +209,17 @@ export function StudentForm({
       title={student ? "تعديل بيانات الطالب" : "إضافة طالب"}
       close={close}
       submit={async (form) => {
+        const count = Number(juzCount);
+        if (juzCount === "" || !Number.isInteger(count) || count < 0 || count > 30)
+          throw new Error("أدخل عدد الأجزاء المحفوظة من ٠ إلى ٣٠.");
+        if (parts.length !== count)
+          throw new Error("حدّد الأجزاء المحفوظة بحيث يطابق عددها رصيد الحفظ.");
         const details = {
           name: val(form, "name"),
           birth: optional(form, "birth"),
           contact: val(form, "contact"),
-          estimated: optional(form, "estimated"),
-          baseline,
+          estimatedJuz: count,
+          baselineJuz: parts.map(Number),
         };
         if (register) {
           await api(people + id + "/register", "POST", { group, student: details });
@@ -250,38 +263,35 @@ export function StudentForm({
         <Field label="هاتف ولي الأمر">
           <input name="contact" type="tel" defaultValue={student?.contact} />
         </Field>
-        <Field label="رصيد حفظ تقديري">
+        <Field label="رصيد الحفظ التقديري (عدد الأجزاء)">
           <input
-            name="estimated"
-            defaultValue={student?.estimated}
-            placeholder="مثال: جزء عمّ"
+            type="number"
+            name="estimatedJuz"
+            min="0"
+            max="30"
+            step="1"
+            required
+            value={juzCount}
+            onChange={(event) => {
+              const value = event.target.value;
+              setJuzCount(value);
+              if (value !== "" && Number(value) === 0) setParts([]);
+            }}
           />
+          <small>أدخل صفرًا إذا لم يحفظ الطالب أجزاء كاملة.</small>
         </Field>
       </div>
-      <h3>مقاطع محفوظة عند الانتساب</h3>
-      {baseline.map((span, i) => (
-        <div className="reading-row" key={i}>
-          <SpanInputs
-            catalog={c.catalog}
-            value={span}
-            onChange={(value) =>
-              setBaseline(baseline.map((x, j) => (i === j ? value : x)))
-            }
+      {Number(juzCount) > 0 && (
+        <div className="field">
+          <span>الأجزاء المحفوظة عند الانتساب</span>
+          <Checks
+            options={c.catalog.juz.map(part => ({ value: String(part.number), name: part.name }))}
+            value={parts}
+            onChange={setParts}
           />
-          <button
-            type="button"
-            className="icon-button danger"
-            aria-label="حذف مقطع"
-            onClick={() => setBaseline(baseline.filter((_, j) => j !== i))}
-          >
-            <Trash2 size={17} />
-          </button>
+          <small role="status">تم تحديد {fmt(parts.length)} من {fmt(Number(juzCount))} أجزاء.</small>
         </div>
-      ))}
-      <SpanPicker
-        catalog={c.catalog}
-        add={(ranges) => setBaseline((current) => [...current, ...ranges])}
-      />
+      )}
     </Dialog>
   );
 }
@@ -363,7 +373,8 @@ export function StudentDetail({ c, id }: { c: Context; id: string }) {
         }
         crumb={<a href="#students">الطلاب</a>}
       >
-        {admin(c) && (
+        {s.archivedOn && <Badge value="closed" text="طالب مؤرشف" />}
+        {admin(c) && !s.archivedOn && (
           <>
             <Button kind="outline" onClick={() => setModal("edit")}>
               تعديل البيانات
@@ -377,6 +388,9 @@ export function StudentDetail({ c, id }: { c: Context; id: string }) {
             >
               إدارة الانتساب
             </Add>
+            <Button kind="outline danger" onClick={() => setModal("delete")}>
+              <Trash2 size={16} /> حذف الطالب
+            </Button>
           </>
         )}
       </PageHead>
@@ -479,7 +493,7 @@ export function StudentDetail({ c, id }: { c: Context; id: string }) {
           </div>
           <div className="card">
             <CardHead title="المسابقات">
-              {(admin(c) || cgroups.length > 0) &&
+              {!s.archivedOn && (admin(c) || cgroups.length > 0) &&
                 c.education.competitions.length > 0 && (
                   <Add onClick={() => setModal("contest")}>إسناد مسابقة</Add>
                 )}
@@ -520,9 +534,11 @@ export function StudentDetail({ c, id }: { c: Context; id: string }) {
               هاتف ولي الأمر <b>{s.contact || "—"}</b>
             </span>
             <span>
-              رصيد تقديري <b>{s.estimated || "—"}</b>
+              رصيد تقديري <b>{s.estimatedJuz == null ? (s.estimated || "—") : fmt(s.estimatedJuz) + " جزء"}</b>
             </span>
           </div>
+          {!!s.baselineJuz?.length && <p className="panel">الأجزاء المحفوظة عند الانتساب {c.catalog.juz
+            .filter(part => s.baselineJuz?.includes(part.number)).map(part => part.name).join("، ")}</p>}
           <Table headers={["الشعبة", "البداية", "النهاية"]}>
             {data.enrollments.map((x, i) => (
               <tr key={i}>
@@ -589,6 +605,18 @@ export function StudentDetail({ c, id }: { c: Context; id: string }) {
       )}
       {modal === "edit" && (
         <StudentForm c={c} student={s} close={() => setModal("")} />
+      )}
+      {modal === "delete" && (
+        <Dialog title="حذف الطالب" close={() => setModal("")}
+          confirm="حذف الطالب" confirmKind="outline danger"
+          submit={async () => {
+            await api(f(c, "/people/students/" + id), "DELETE");
+            await c.refresh();
+            c.notify("حُذف الطالب من القائمة النشطة");
+            go("students");
+          }}>
+          <p>سيُنهى انتساب {s.name} ويُحذف من قائمة الطلاب النشطين. تبقى سجلات الحضور والحفظ والشهادات السابقة محفوظة.</p>
+        </Dialog>
       )}
       {modal === "enroll" && (
         <Dialog

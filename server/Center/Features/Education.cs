@@ -5,8 +5,13 @@ namespace Center.Features;
 
 public static class Education
 {
-    public static HashSet<Guid> CourseStudents(Course course, PeopleData people, DateOnly day) =>
-        course.Students.Concat(course.Type == "recitation" ? [] : people.Enrollments.Where(e => e.Active(day) && course.Groups.Contains(e.Group)).Select(e => e.Student)).ToHashSet();
+    public static HashSet<Guid> CourseStudents(Course course, PeopleData people, DateOnly day)
+    {
+        var members = course.Students.Concat(course.Type == "recitation" ? [] :
+            people.Enrollments.Where(e => e.Active(day) && course.Groups.Contains(e.Group)).Select(e => e.Student)).ToHashSet();
+        members.ExceptWith(people.Students.Where(s => s.ArchivedOn <= day).Select(s => s.Id));
+        return members;
+    }
     public static bool CanSeeCourse(Actor actor, PeopleData people, Course course) => actor.Admin ||
         (actor.Teacher && (course.Owner == actor.Id || course.Teachers.Contains(actor.Id))) ||
         (actor.Manager && course.Groups.Any(id => people.Groups.Any(g => g.Id == id && people.InScope(g.Unit, actor.Units))));
@@ -84,6 +89,7 @@ public static class Education
                 }).ToArray();
             var memorization = Catalog.Mushaf.Track();
             var baseline = memorization.Add(student.Baseline);
+            var profile = student with { BaselineJuz = student.BaselineJuz ?? memorization.CompletedJuz() };
             var visible = full ? null : data.Meetings.Where(m => Filter(actor, people, m, today).Roster.Contains(id)).Select(m => m.Id).ToHashSet();
             var visibleMemorization = baseline;
             var progress = records.Select(r => new
@@ -95,7 +101,7 @@ public static class Education
                 visibleMemorization = new(baseline.Juz + progress.Sum(x => x.added.Juz), baseline.Pages + progress.Sum(x => x.added.Pages));
             return new
             {
-                student, memorized = full ? memorization.Total : visibleMemorization, baseline, progress,
+                student = profile, memorized = full ? memorization.Total : visibleMemorization, baseline, progress,
                 enrollments = people.Enrollments.Where(x => x.Student == id && (full || people.GroupAt(x.Group, x.Start) is { } group && people.InScope(group.Unit, actor.Units))).Select(x => new { x.Group, x.Start, x.End, name = people.Groups.Find(g => g.Id == x.Group)?.Name }),
                 grades = data.Grades.Where(x => x.Student == id && (full || data.Courses.Any(course => course.Id == x.Course && CanSeeCourse(actor, people, course)))).Select(x => new { x.Course, x.State, x.Date, name = data.Courses.Find(c => c.Id == x.Course)?.Name }),
                 followUps = data.FollowUps.Where(x => x.Student == id && (full || people.GroupAt(x.Group, x.Due) is { } group && people.InScope(group.Unit, actor.Units))),

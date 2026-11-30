@@ -127,6 +127,8 @@ try {
   const student = randomUUID();
   await call(admin, "PUT", people + "/students/" + student, {
     name: "طالب متابعة " + tests,
+    estimatedJuz: 0,
+    baselineJuz: [],
   });
   await call(admin, "POST", people + "/students/" + student + "/enrollment", {
     group: groups[0].id,
