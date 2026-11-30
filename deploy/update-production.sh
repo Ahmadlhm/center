@@ -38,7 +38,11 @@ fi
 compose_release() {
     local directory="$1"
     shift
-    local files=(-f "$directory/compose.yaml" -f "$directory/compose.production.yaml" -f "$production/compose.address.yaml")
+    local compose_directory="$directory"
+    if [[ -f "$directory/docker/compose.yaml" ]]; then
+        compose_directory="$directory/docker"
+    fi
+    local files=(-f "$compose_directory/compose.yaml" -f "$compose_directory/compose.production.yaml" -f "$production/compose.address.yaml")
     if [[ -f "$directory/compose.images.yaml" ]]; then
         files+=(-f "$directory/compose.images.yaml")
     fi

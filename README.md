@@ -7,11 +7,13 @@
 من مجلد المشروع:
 
 ```sh
-docker compose up -d --build
-docker compose ps
+docker compose -f docker/compose.yaml up -d --build
+docker compose -f docker/compose.yaml ps
 ```
 
-افتح [دليل المراكز](http://localhost:8088)، واختر مركز نداء الخير ثم **مدير المركز** أو **معلّم** من قائمة التجربة. يمكن حفظ رابط المركز المباشر. لتجربة حساب المدير العام، افتح [بوابة إدارة المنصة](http://localhost:8088/admin) واختر **إدارة المنصة**. يعمل المسار نفسه على الويب وفي تطبيق الهاتف. على Windows مع Docker داخل WSL، نفّذ `wsl -u root -e docker compose up -d --build` من مجلد المشروع.
+افتح [دليل المراكز](http://localhost:8088)، واختر مركز نداء الخير ثم **مدير المركز** أو **معلّم** من قائمة التجربة. يمكن حفظ رابط المركز المباشر. لتجربة حساب المدير العام، افتح [بوابة إدارة المنصة](http://localhost:8088/admin) واختر **إدارة المنصة**. يعمل المسار نفسه على الويب وفي تطبيق الهاتف. على Windows مع Docker داخل WSL، نفّذ `wsl -u root -e docker compose -f docker/compose.yaml up -d --build` من مجلد المشروع.
+
+يمكن استخدام القيم الافتراضية للتجربة، أو نسخ `docker/.env.example` إلى `.env` في جذر المشروع وتعديل القيم محليًا.
 
 | الحاوية | وظيفتها |
 | --- | --- |
@@ -42,13 +44,13 @@ docker compose ps
 
 بعد اعتماد إصدار على `main`، استخدم Docker Engine مع إضافة Docker Compose على خادم الإنتاج. وجّه سجل DNS من النوع `A` لاسم النطاق إلى عنوان الخادم، وافتح المنفذين `80` و`443`. يُصدر Caddy شهادة HTTPS ويجددها. [متطلبات HTTPS من Caddy](https://caddyserver.com/docs/automatic-https)
 
-انسخ `.env.production.example` إلى `.env` في مجلد الإنتاج، واضبط صلاحية الملف على `600`. اكتب اسم النطاق في `CENTER_DOMAIN` دون بروتوكول أو مسار. ولّد قيمة مستقلة لكل مفتاح وكلمة مرور لقاعدة البيانات، مثل استخدام `openssl rand -hex 32` لكل قيمة. عيّن بريد وكلمة مرور مدير المنصة الأول، ثم غيّر كلمة مروره وأعدّ Google Authenticator عند أول دخول.
+انسخ `docker/.env.production.example` إلى `.env` في جذر المشروع على الخادم، واضبط صلاحية الملف على `600`. اكتب اسم النطاق في `CENTER_DOMAIN` دون بروتوكول أو مسار. ولّد قيمة مستقلة لكل مفتاح وكلمة مرور لقاعدة البيانات، مثل استخدام `openssl rand -hex 32` لكل قيمة. عيّن بريد وكلمة مرور مدير المنصة الأول، ثم غيّر كلمة مروره وأعدّ Google Authenticator عند أول دخول.
 
 ```sh
-docker compose -f compose.yaml -f compose.production.yaml config --quiet
-COMPOSE_PARALLEL_LIMIT=2 docker compose -f compose.yaml -f compose.production.yaml build
-docker compose -f compose.yaml -f compose.production.yaml up -d --no-build
-docker compose -f compose.yaml -f compose.production.yaml ps
+docker compose --env-file .env -f docker/compose.yaml -f docker/compose.production.yaml config --quiet
+COMPOSE_PARALLEL_LIMIT=2 docker compose --env-file .env -f docker/compose.yaml -f docker/compose.production.yaml build
+docker compose --env-file .env -f docker/compose.yaml -f docker/compose.production.yaml up -d --no-build
+docker compose --env-file .env -f docker/compose.yaml -f docker/compose.production.yaml ps
 ```
 
 تُنشأ بيئة الإنتاج في مشروع Compose مستقل باسم `quran-center-production`. ينشر Caddy منفذي HTTP وHTTPS فقط، وتبقى PostgreSQL وخدمات التطبيق على شبكات Docker. يعطّل إعداد الإنتاج بيانات التجربة ويُلزم اتصال المستخدمين بـ HTTPS.
@@ -64,7 +66,7 @@ docker compose -f compose.yaml -f compose.production.yaml ps
 يمكن أخذ نسخة احتياطية من **جميع المخططات، بما فيها الشهادات** عبر الأمر التالي. احفظ الناتج في تخزين مناسب محمي بالوصول، واختبر الاستعادة في بيئة منفصلة.
 
 ```sh
-docker compose -f compose.yaml -f compose.production.yaml exec -T postgres pg_dump -U center_dba -d center -Fc > center.dump
+docker compose --env-file .env -f docker/compose.yaml -f docker/compose.production.yaml exec -T postgres pg_dump -U center_dba -d center -Fc > center.dump
 ```
 
 ## الاختبارات وإدارة الإصدارات

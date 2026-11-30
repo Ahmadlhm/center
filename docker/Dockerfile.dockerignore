@@ -1,7 +1,7 @@
 .git
 .local
 .tools
-.env
+**/.env
 **/node_modules
 **/dist
 **/bin
