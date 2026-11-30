@@ -18,6 +18,8 @@ import {
   groupOf,
   message,
   teacherOf,
+  uid,
+  unitPath,
   type Context,
   type Task,
 } from "./model";
@@ -42,8 +44,10 @@ export function Tasks({ c }: { c: Context }) {
   const [modal, setModal] = useState("");
   const [task, setTask] = useState<Task>();
   const [teacher, setTeacher] = useState("");
+  const [unit, setUnit] = useState("");
   const [group, setGroup] = useState("");
   const [course, setCourse] = useState("");
+  const [requestId, setRequestId] = useState("");
   const [filter, setFilter] = useState("");
   const rows = c.work.tasks.filter((x) => !filter || x.teacher === filter);
   return (
@@ -56,8 +60,10 @@ export function Tasks({ c }: { c: Context }) {
           <Add
             onClick={() => {
               setTeacher("");
+              setUnit("");
               setGroup("");
               setCourse("");
+              setRequestId(uid());
               setModal("new");
             }}
           >
@@ -94,7 +100,12 @@ export function Tasks({ c }: { c: Context }) {
                     <small className="subline">آخر ملاحظة · {t.reply}</small>
                   )}
                 </td>
-                <td>{teacherOf(c, t.teacher)}</td>
+                <td>
+                  {teacherOf(c, t.teacher)}
+                  {(t.allTeachers || t.unit) && <small className="subline">
+                    {t.allTeachers ? "جميع المعلّمين" : unitPath(c.people.units, t.unit ?? null)}
+                  </small>}
+                </td>
                 <td>{date(t.due)}</td>
                 <td>
                   <Badge
@@ -153,16 +164,21 @@ export function Tasks({ c }: { c: Context }) {
           title="تكليف جديد"
           close={() => setModal("")}
           submit={async (form) => {
-            await api(f(c, "/work/tasks"), "POST", {
+            if (!teacher || (teacher === "unit" && !unit)) throw new Error("اختر الجهة التي سيُسند إليها التكليف.");
+            const bulk = teacher === "all" || teacher === "unit";
+            const assigned = await api<{ count?: number }>(f(c, "/work/tasks"), "POST", {
               title: val(form, "title"),
               detail: val(form, "detail"),
               due: val(form, "due"),
-              teacher,
-              group: group || null,
+              teacher: bulk ? null : teacher,
+              allTeachers: teacher === "all",
+              unit: teacher === "unit" ? unit : null,
+              group: bulk ? null : group || null,
               course: course || null,
+              requestId,
             });
             await c.refresh();
-            c.notify("أُسند التكليف");
+            c.notify(bulk ? `أُسند التكليف إلى ${fmt(assigned.count ?? 0)} معلّم` : "أُسند التكليف");
           }}
         >
           <div className="form-grid">
@@ -172,16 +188,16 @@ export function Tasks({ c }: { c: Context }) {
             <Field label="المطلوب" wide>
               <textarea name="detail" required />
             </Field>
-            <Field label="المعلّم">
+            <Field label="إسناد إلى">
               <Select
-                options={options(
-                  c.staff.filter(
-                    (x) => x.active && x.roles.includes("teacher"),
-                  ),
-                )}
+                options={[
+                  { value: "all", name: "جميع المعلّمين" },
+                  ...(c.people.units.some(x => x.active) ? [{ value: "unit", name: "معلّمو قسم أو فرع" }] : []),
+                  ...options(c.staff.filter(x => x.active && x.roles.includes("teacher"))),
+                ]}
                 value={teacher}
-                onChange={setTeacher}
-                placeholder="اختر معلّمًا"
+                onChange={(value) => { setTeacher(value); setUnit(""); setGroup(""); }}
+                placeholder="اختر معلّمًا أو مجموعة"
                 required
               />
             </Field>
@@ -193,14 +209,20 @@ export function Tasks({ c }: { c: Context }) {
                 defaultValue={c.people.today}
               />
             </Field>
-            <Field label="الشعبة">
+            {teacher === "unit" && <Field label="القسم أو الفرع" wide>
+              <Select options={c.people.units.filter(x => x.active).map(x => ({
+                value: x.id, name: unitPath(c.people.units, x.id),
+              }))} value={unit} onChange={setUnit} placeholder="اختر وحدة" required />
+              <small>يُسند التكليف إلى معلّمي الشعب النشطة في هذه الوحدة والوحدات التابعة لها.</small>
+            </Field>}
+            {teacher !== "all" && teacher !== "unit" && <Field label="الشعبة">
               <Select
                 options={options(c.people.groups)}
                 value={group}
                 onChange={setGroup}
                 placeholder="اختياري"
               />
-            </Field>
+            </Field>}
             <Field label="الدورة">
               <Select
                 options={options(c.education.courses)}

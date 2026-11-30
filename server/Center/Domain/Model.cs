@@ -113,7 +113,8 @@ public sealed class EducationData
 }
 public record StaffShift(Guid Employee, DateOnly Effective, DayOfWeek[] Days, TimeOnly From, TimeOnly To, bool Active);
 public record CheckIn(Guid Meeting, Guid Teacher, string State, DateTimeOffset At, string Source, string? Reason, double? Accuracy);
-public record TaskItem(Guid Id, Guid Teacher, string Title, string Detail, DateOnly Due, Guid? Group, Guid? Course, string State, string? Reply);
+public record TaskItem(Guid Id, Guid Teacher, string Title, string Detail, DateOnly Due, Guid? Group, Guid? Course, string State, string? Reply,
+    Guid? Unit = null, bool AllTeachers = false, Guid? RequestId = null);
 public sealed class WorkData
 {
     public List<CheckIn> CheckIns { get; init; } = [];

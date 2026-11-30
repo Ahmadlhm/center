@@ -82,7 +82,7 @@ try {
   const create = async (label, groups) => {
     const id = randomUUID();
     const student = await call(admin, "PUT", `${peoplePath}/students/${id}`, {
-      name: `اختبار ${label} ${id.slice(0, 5)}`, estimatedJuz: 0, baselineJuz: [],
+      name: `اختبار ${label}`, estimatedJuz: 0, baselineJuz: [],
     });
     for (const group of groups) {
       await call(admin, "POST", `${peoplePath}/students/${id}/enrollment`, { group, start: today });

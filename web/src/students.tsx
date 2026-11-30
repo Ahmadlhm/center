@@ -45,6 +45,7 @@ import {
 } from "./ui";
 import { admin, editGroup, f, Summary } from "./learning";
 import { Documents } from "./records";
+import { studentValidationError } from "./student-validation";
 export const canRegisterStudent = (c: Context, group: Group) =>
   group.start <= c.people.today && (!group.end || c.people.today < group.end) &&
   (admin(c) || (c.center.roles.includes("teacher") && group.teacher === c.user.id));
@@ -209,15 +210,19 @@ export function StudentForm({
       title={student ? "تعديل بيانات الطالب" : "إضافة طالب"}
       close={close}
       submit={async (form) => {
+        const name = val(form, "name");
+        const contact = val(form, "contact");
+        const invalid = studentValidationError(name, contact);
+        if (invalid) throw new Error(invalid);
         const count = Number(juzCount);
         if (juzCount === "" || !Number.isInteger(count) || count < 0 || count > 30)
           throw new Error("أدخل عدد الأجزاء المحفوظة من ٠ إلى ٣٠.");
         if (parts.length !== count)
           throw new Error("حدّد الأجزاء المحفوظة بحيث يطابق عددها رصيد الحفظ.");
         const details = {
-          name: val(form, "name"),
+          name,
           birth: optional(form, "birth"),
-          contact: val(form, "contact"),
+          contact,
           estimatedJuz: count,
           baselineJuz: parts.map(Number),
         };
@@ -233,7 +238,7 @@ export function StudentForm({
     >
       <div className="form-grid">
         <Field label="اسم الطالب" wide>
-          <input name="name" defaultValue={student?.name} required />
+          <input name="name" maxLength={150} defaultValue={student?.name} required />
         </Field>
         {register && (
           <Field label="الشعبة" wide>
@@ -261,7 +266,7 @@ export function StudentForm({
           />
         </Field>
         <Field label="هاتف ولي الأمر">
-          <input name="contact" type="tel" defaultValue={student?.contact} />
+          <input name="contact" type="tel" dir="ltr" maxLength={40} defaultValue={student?.contact} />
         </Field>
         <Field label="رصيد الحفظ التقديري (عدد الأجزاء)">
           <input

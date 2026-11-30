@@ -126,7 +126,8 @@ public static class Transfers
         {
             var (actor, info) = await Identity.Context(store, http, center);
             Rules.Require(actor.Admin || actor.Manager || actor.Teacher, "ليس لديك صلاحية التقارير.", 403);
-            Rules.Require(kind is null or "learning" or "counts" or "courses" or "recitation" or "competitions" or "work", "اختر نوع التقرير.");
+            Rules.Require(kind is null or "learning" or "counts" or "courses" or "recitation" or "competitions" or "work"
+                or "group-roster" or "course-roster" or "recitation-roster", "اختر نوع التقرير.");
             Rules.Require(kind != "work" || actor.Admin || actor.Manager, "متابعة المعلّمين من صلاحيات الإدارة.", 403);
             var p = store.Read<PeopleData>(Module.People, center);
             var e = store.Read<EducationData>(Module.Education, center);
@@ -137,7 +138,8 @@ public static class Transfers
             var education = await e;
             var work = await w;
             var staff = await s;
-            string Person(Guid id) => people.Students.Find(x => x.Id == id)?.Name ?? "—";
+            var students = people.Students.ToDictionary(x => x.Id);
+            string Person(Guid id) => students.GetValueOrDefault(id)?.Name ?? "—";
             string Teacher(Guid id) => staff.FirstOrDefault(x => x.Id == id)?.Name ?? "—";
             var today = Rules.Today(info.TimeZone);
             var end = to ?? today;
@@ -182,6 +184,31 @@ public static class Transfers
                 rows.Add(["إجمالي الطلاب الفريدين", "", enrollments.Select(x => x.Student).Distinct().Count().ToString()]);
                 rows.Add(["إجمالي التسجيلات", "", enrollments.Length.ToString()]);
             }
+            else if (kind == "group-roster")
+            {
+                title = "أسماء طلاب الشعب";
+                columns = ["الشعبة", "المعلّم", "رقم الطالب", "اسم الطالب"];
+                foreach (var item in groups.OrderBy(x => x.Name))
+                {
+                    var ids = enrollments.Where(x => x.Group == item.Id).Select(x => x.Student).ToHashSet();
+                    rows.AddRange(people.Students.Where(x => ids.Contains(x.Id) && (x.ArchivedOn is null || x.ArchivedOn > end))
+                        .OrderBy(x => x.Name).ThenBy(x => x.Number).Select(x => new[] { item.Name, Teacher(item.Teacher), x.Number, x.Name }));
+                }
+            }
+            else if (kind is "course-roster" or "recitation-roster")
+            {
+                var recitation = kind == "recitation-roster";
+                title = recitation ? "أسماء طلاب دورات التلاوة" : "أسماء طلاب الدورات";
+                columns = ["الدورة", "رقم الطالب", "اسم الطالب"];
+                foreach (var item in allowedCourses.Where(x => (x.Type == "recitation") == recitation && (course is null || x.Id == course)).OrderBy(x => x.Name))
+                {
+                    var ids = Education.CourseStudents(item, people, end);
+                    var full = actor.Admin || item.Teachers.Contains(actor.Id);
+                    rows.AddRange(people.Students.Where(x => ids.Contains(x.Id) && (full || People.CanSeeStudent(actor, people, x.Id, end)) &&
+                        (!hasScopeFilter || InGroup(x.Id, end))).OrderBy(x => x.Name).ThenBy(x => x.Number)
+                        .Select(x => new[] { item.Name, x.Number, x.Name }));
+                }
+            }
             else if (kind is "courses" or "recitation")
             {
                 title = kind == "recitation" ? "دورات التلاوة" : "الدورات";
@@ -202,14 +229,14 @@ public static class Transfers
             else if (kind == "competitions")
             {
                 title = "المسابقات";
-                columns = ["المسابقة", "التاريخ", "الفئة", "الطالب", "الدرجة", "المركز"];
+                columns = ["المسابقة", "التاريخ", "الفئة", "الطالب", "الدرجة", "المركز", "رقم الطالب"];
                 foreach (var contest in education.Competitions.Where(x => x.Date >= start && x.Date <= end && (competition is null || x.Id == competition)))
                     foreach (var entry in education.Entries.Where(x => x.Competition == contest.Id && People.CanSeeStudent(actor, people, x.Student, today) &&
                         (!hasScopeFilter || InGroup(x.Student, contest.Date))))
                     {
                         var category = contest.Categories.FirstOrDefault(x => x.Id == entry.Category);
                         rows.Add([contest.Name, Rules.Iso(contest.Date), category?.Name ?? "—", Person(entry.Student),
-                            entry.Score?.ToString() ?? "—", entry.Rank?.ToString() ?? "—"]);
+                            entry.Score?.ToString() ?? "—", entry.Rank?.ToString() ?? "—", students.GetValueOrDefault(entry.Student)?.Number ?? "—"]);
                     }
             }
             else if (kind == "work")
@@ -252,12 +279,15 @@ public static class Transfers
                         teacher == meeting.LessonBy ? (meeting.Lesson.Length > 0 ? "مسجّل" : "—") : "—",
                         teacher == meeting.PracticeBy && !Education.IsRecitation(education, meeting) ? meeting.Marks.Count(x => x.Practice is "done" or "skip").ToString() : "—"]);
                     }
-                foreach (var task in work.Tasks.Where(x => x.Due >= start && x.Due <= end && (actor.Admin || x.Teacher == actor.Id ||
-                    (actor.Manager && people.Groups.Any(g => g.Id == x.Group && people.InScope(g.Unit, actor.Units)))) &&
+                foreach (var task in work.Tasks.Where(x => x.Due >= start && x.Due <= end && Work.CanSeeTask(actor, people, x, today) &&
                     (group is null || x.Group == group) && (course is null || x.Course == course) &&
-                    (unit is null || (x.Group is Guid id && people.GroupAt(id, x.Due) is { } target && people.InScope(target.Unit, [unit.Value], x.Due)))))
-                    rows.Add([Rules.Iso(task.Due), Teacher(task.Teacher), "—", "تكليف", task.Title, task.State switch
+                    (unit is null || people.InScope(Work.TaskUnit(people, x, x.Due), [unit.Value], x.Due))))
+                {
+                    var target = task.AllTeachers ? "جميع المعلّمين" : people.Units.Find(x => x.Id == task.Unit)?.Name ??
+                        (task.Group is Guid assigned ? people.GroupAt(assigned, task.Due)?.Name : null) ?? "—";
+                    rows.Add([Rules.Iso(task.Due), Teacher(task.Teacher), target, "تكليف", task.Title, task.State switch
                     { "approved" => "معتمد", "submitted" => "مسلّم", "returned" => "للاستكمال", _ => task.Due < end ? "متأخر" : "مفتوح" }, "—"]);
+                }
             }
             else
             {
@@ -292,10 +322,13 @@ public static class Transfers
                     x.Value[2].ToString(), x.Value[3].ToString(), x.Value[4] == 0 ? "—" : $"{x.Value[0] * 100.0 / x.Value[4]:0.0}%",
                     x.Value[5].ToString(), x.Value[6].ToString(), x.Value[7].ToString() }));
             }
-            var subtitle = $"{info.Name} | {(kind == "counts" ? Rules.Iso(end) : $"{Rules.Iso(start)} إلى {Rules.Iso(end)}")}";
+            var singleDate = kind is "counts" or "group-roster" or "course-roster" or "recitation-roster";
+            var subtitle = $"{info.Name} | {(singleDate ? Rules.Iso(end) : $"{Rules.Iso(start)} إلى {Rules.Iso(end)}")}";
             var notes = kind switch
             {
                 "counts" => "الطالب يُحسب مرة واحدة على مستوى التقرير.",
+                "group-roster" => "يشمل الطلاب المنتسبين إلى الشعبة في التاريخ المحدد.",
+                "course-roster" or "recitation-roster" => "يشمل المسجّلين مباشرة، وطلاب الشعب المرتبطة بالدورات العامة حسب التاريخ المحدد.",
                 "work" => "الدوام المسجّل يعبّر عن وقت الإثبات أو المراجعة.",
                 "courses" or "recitation" => "تُحسب نتائج الدورات في الفترة حسب تاريخ اعتماد النتيجة.",
                 "competitions" => "يحدد تاريخ المسابقة ظهور المشاركات في الفترة المختارة.",
