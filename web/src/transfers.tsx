@@ -31,6 +31,7 @@ import {
   val,
 } from "./ui";
 import { f } from "./learning";
+import { studentValidationError } from "./student-validation";
 type Report = {
   title: string;
   subtitle: string;
@@ -54,6 +55,9 @@ export function Reports({ c }: { c: Context }) {
   const isManagement = c.center.roles.some(
     (role) => role === "admin" || role === "manager",
   );
+  const singleDate = ["counts", "group-roster", "course-roster", "recitation-roster"].includes(type);
+  const showCourse = !["counts", "group-roster", "competitions"].includes(type);
+  const recitation = type === "recitation" || type === "recitation-roster";
   const reportGroups = c.people.groups.filter(
     (g) => isManagement || g.teacher === c.user.id,
   );
@@ -68,9 +72,9 @@ export function Reports({ c }: { c: Context }) {
   const courses = c.education.courses.filter(
     (x) =>
       (isManagement || x.teachers.includes(c.user.id)) &&
-      (type === "recitation"
+      (recitation
         ? x.type === "recitation"
-        : type !== "courses" || x.type !== "recitation") &&
+        : !["courses", "course-roster"].includes(type) || x.type !== "recitation") &&
       ((!unit && !group) ||
         groups.some(
           (g) =>
@@ -92,11 +96,16 @@ export function Reports({ c }: { c: Context }) {
       const dates = c.education.competitions.map((x) => x.date).sort();
       setFrom(dates[0]);
       setTo(dates[dates.length - 1]);
+    } else if (type === "competitions") {
+      setFrom(offset(c.people.today, -6));
+      setTo(c.people.today);
+    } else if (singleDate && from > to) {
+      setFrom(offset(to, -6));
     }
   }
   const query = new URLSearchParams({
     kind: type,
-    from: type === "counts" ? to : from,
+    from: singleDate ? to : from,
     to,
   });
   if (unit) query.set("unit", unit);
@@ -104,8 +113,7 @@ export function Reports({ c }: { c: Context }) {
   if (
     course &&
     courses.some((x) => x.id === course) &&
-    type !== "counts" &&
-    type !== "competitions"
+    showCourse
   )
     query.set("course", course);
   if (contest && type === "competitions") query.set("competition", contest);
@@ -144,18 +152,21 @@ export function Reports({ c }: { c: Context }) {
               options={[
                 { value: "learning", name: "الحضور وإنجاز الحفظ" },
                 { value: "counts", name: "أعداد الشعب والطلاب" },
+                { value: "group-roster", name: "أسماء طلاب الشعب" },
                 ...(isManagement
                   ? [{ value: "work", name: "متابعة المعلّمين" }]
                   : []),
                 { value: "courses", name: "الدورات" },
+                { value: "course-roster", name: "أسماء طلاب الدورات" },
                 { value: "recitation", name: "دورات التلاوة" },
-                { value: "competitions", name: "المسابقات" },
+                { value: "recitation-roster", name: "أسماء طلاب دورات التلاوة" },
+                { value: "competitions", name: "المسابقات والمشاركون" },
               ]}
               value={type}
               onChange={changeType}
             />
           </Field>
-          {type !== "counts" && (
+          {!singleDate && (
             <Field label="من تاريخ">
               <input
                 type="date"
@@ -165,7 +176,7 @@ export function Reports({ c }: { c: Context }) {
               />
             </Field>
           )}
-          <Field label={type === "counts" ? "في تاريخ" : "إلى تاريخ"}>
+          <Field label={singleDate ? "في تاريخ" : "إلى تاريخ"}>
             <input
               type="date"
               value={to}
@@ -209,8 +220,8 @@ export function Reports({ c }: { c: Context }) {
               />
             </Field>
           )}
-          {type !== "counts" && type !== "competitions" && (
-            <Field label={type === "recitation" ? "دورة التلاوة" : "الدورة"}>
+          {showCourse && (
+            <Field label={recitation ? "دورة التلاوة" : "الدورة"}>
               <Select
                 options={options(courses)}
                 value={courses.some((x) => x.id === course) ? course : ""}
@@ -341,7 +352,14 @@ export function Imports({ c }: { c: Context }) {
             }
           >
             {preview.rows.length > 0 && (
-              <Button onClick={() => setDone(true)}>اعتماد الصفوف</Button>
+              <Button onClick={() => {
+                for (const [index, { row }] of preview.rows.entries()) {
+                  const invalid = studentValidationError(row.name, row.contact);
+                  if (invalid) { setError(`الصف ${fmt(index + 1)} — ${invalid}`); return; }
+                }
+                setError("");
+                setDone(true);
+              }}>اعتماد الصفوف</Button>
             )}
           </CardHead>
           {preview.rows.length ? (
@@ -368,6 +386,7 @@ export function Imports({ c }: { c: Context }) {
                   <td>
                     <input
                       aria-label="الاسم"
+                      maxLength={150}
                       value={row.name}
                       onChange={(e) => update(i, { name: e.target.value })}
                     />
@@ -385,6 +404,9 @@ export function Imports({ c }: { c: Context }) {
                   <td>
                     <input
                       aria-label="هاتف وليّ الأمر"
+                      type="tel"
+                      dir="ltr"
+                      maxLength={40}
                       value={row.contact}
                       onChange={(e) => update(i, { contact: e.target.value })}
                     />

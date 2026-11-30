@@ -184,6 +184,7 @@ export function Groups({
   configuration?: boolean;
 }) {
   const [editing, setEditing] = useState<Group>();
+  const [roster, setRoster] = useState<Group>();
   const [search, setSearch] = useState("");
   const [unit, setUnit] = useState("");
   const [modal, setModal] = useState(false);
@@ -233,7 +234,7 @@ export function Groups({
           {groups.map((g) => {
             const day = next(g, c.people.today);
             const slot = day ? groupSlot(g, day) : undefined;
-            const count = c.people.enrollments.filter(
+            const count = configuration ? (c.people.groupStudentCounts?.[g.id] ?? 0) : c.people.enrollments.filter(
               (x) => x.group === g.id && active(x, c.people.today),
             ).length;
             return (
@@ -275,15 +276,18 @@ export function Groups({
                 </p>
                 <div className="group-foot">
                   {configuration ? (
-                    <Button
-                      kind="outline"
-                      onClick={() => {
-                        setEditing(g);
-                        setModal(true);
-                      }}
-                    >
-                      تعديل الشعبة
-                    </Button>
+                    <div className="actions">
+                      <Button kind="outline" onClick={() => setRoster(g)}>كشف الطلاب</Button>
+                      <Button
+                        kind="outline"
+                        onClick={() => {
+                          setEditing(g);
+                          setModal(true);
+                        }}
+                      >
+                        تعديل الشعبة
+                      </Button>
+                    </div>
                   ) : (
                     <a href={"#group/" + g.id}>
                       لوحة الشعبة <ChevronLeft size={16} />
@@ -316,7 +320,25 @@ export function Groups({
       {modal && configuration && (
         <GroupForm c={c} group={editing} close={() => setModal(false)} />
       )}
+      {roster && <ConfigurationRoster c={c} group={roster} close={() => setRoster(undefined)} />}
     </>
+  );
+}
+function ConfigurationRoster({ c, group, close }: { c: Context; group: Group; close: () => void }) {
+  const [rows, setRows] = useState<Pick<Student, "id" | "name" | "number">[]>();
+  const [error, setError] = useState("");
+  const path = f(c, `/people/configuration/groups/${group.id}/students`);
+  useEffect(() => {
+    void api<Pick<Student, "id" | "name" | "number">[]>(path).then(setRows).catch(e => setError(message(e)));
+  }, [path]);
+  return (
+    <Dialog title={"طلاب شعبة " + group.name} close={close}>
+      {error ? <ErrorBox>{error}</ErrorBox> : rows?.length ? (
+        <Table headers={["رقم الطالب", "اسم الطالب"]}>
+          {rows.map(x => <tr key={x.id}><td>{x.number}</td><td>{x.name}</td></tr>)}
+        </Table>
+      ) : <Empty title={rows ? "لا يوجد طلاب مسجّلون في الشعبة" : "جارٍ تحميل الكشف…"} />}
+    </Dialog>
   );
 }
 function GroupForm({

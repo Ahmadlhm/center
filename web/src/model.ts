@@ -68,6 +68,7 @@ export type People = {
   units: Unit[];
   groups: Group[];
   groupRecitationMinimums?: Record<Key, number>;
+  groupStudentCounts?: Record<Key, number>;
   students: Student[];
   archivedStudents?: Pick<Student, "id" | "name">[];
   enrollments: Enrollment[];
@@ -201,6 +202,8 @@ export type Task = {
   course: Key | null;
   state: string;
   reply: string | null;
+  unit?: Key | null;
+  allTeachers?: boolean;
 };
 export type Work = { checkIns: CheckIn[]; tasks: Task[] };
 export type Staff = {

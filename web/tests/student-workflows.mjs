@@ -48,7 +48,7 @@ try {
   const firstPath = peoplePath + "/students/" + first;
   const secondPath = peoplePath + "/students/" + second;
   const noJuz = { estimatedJuz: 0, baselineJuz: [] };
-  const marker = "اختبار-طالب-" + first.slice(0, 6);
+  const marker = "اختبار طالب " + first.slice(0, 8).replace(/[0-9]/g, digit => "klmnopqrst"[Number(digit)]);
   await call(teacher, "PUT", firstPath, { name: marker }, 403);
   await call(
     admin,

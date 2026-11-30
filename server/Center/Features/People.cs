@@ -1,6 +1,7 @@
 using System.Globalization;
 using Center.Domain;
 using Center.Infrastructure;
+using Regex = System.Text.RegularExpressions.Regex;
 
 namespace Center.Features;
 
@@ -11,6 +12,12 @@ public static class People
     public static bool CanSeeStudent(Actor actor, PeopleData data, Guid id, DateOnly day) =>
         actor.Admin || data.Enrollments.Where(x => x.Student == id && x.Active(day))
             .Any(x => data.GroupAt(x.Group, day) is { } group && actor.CanSee(data, group));
+
+    private static IEnumerable<Enrollment> ActiveStudentEnrollments(PeopleData data, DateOnly day)
+    {
+        var students = data.Students.Where(x => x.ArchivedOn is null || x.ArchivedOn > day).Select(x => x.Id).ToHashSet();
+        return data.Enrollments.Where(x => x.Active(day) && students.Contains(x.Student));
+    }
 
     public static void Map(WebApplication app)
     {
@@ -34,7 +41,17 @@ public static class People
             var (_, info) = await Identity.Context(store, http, center, configuration: true);
             var data = await store.Read<PeopleData>(Module.People, center);
             var today = Rules.Today(info.TimeZone);
-            return new { data.Units, data.UnitKinds, data.Groups, data.Periods, data.Rules, rule = data.At(today), data.Policies, today };
+            var groupStudentCounts = ActiveStudentEnrollments(data, today).GroupBy(x => x.Group)
+                .ToDictionary(x => x.Key, x => x.Select(e => e.Student).Distinct().Count());
+            return new { data.Units, data.UnitKinds, data.Groups, data.Periods, data.Rules, rule = data.At(today), data.Policies, groupStudentCounts, today };
+        });
+        g.MapGet("/configuration/groups/{id:guid}/students", async (Guid center, Guid id, State store, HttpContext http) =>
+        {
+            var (_, info) = await Identity.Context(store, http, center, configuration: true);
+            var data = await store.Read<PeopleData>(Module.People, center);
+            Rules.Found(data.Groups.Find(x => x.Id == id));
+            var ids = ActiveStudentEnrollments(data, Rules.Today(info.TimeZone)).Where(x => x.Group == id).Select(x => x.Student).ToHashSet();
+            return data.Students.Where(x => ids.Contains(x.Id)).OrderBy(x => x.Name).Select(x => new { x.Id, x.Number, x.Name });
         });
         g.MapPut("/unit-kinds", async (Guid center, UnitKindsInput input, State store, HttpContext http) =>
         {
@@ -157,7 +174,7 @@ public static class People
             {
                 var old = data.Students.Find(x => x.Id == id);
                 Rules.Require(old?.ArchivedOn is null, "الطالب مؤرشف.", 409);
-                var student = SaveStudent(data, id, input, parts, old);
+                var student = SaveStudent(data, id, ValidateStudentDetails(input), parts, old);
                 data.Students.Upsert(x => x.Id == id, student);
                 data.Audit.Log(actor, "student.save", id);
                 return student;
@@ -168,8 +185,7 @@ public static class People
             var (actor, info) = await Identity.Context(store, http, center);
             Rules.Require(actor.Admin || actor.Teacher, "إضافة طالب متاحة للمدير والمعلّم المكلّف بالشعبة.", 403);
             Rules.Require(id != Guid.Empty && input.Student is not null, "أدخل بيانات الطالب.");
-            var details = input.Student!;
-            var name = Rules.Required(details.Name);
+            var details = ValidateStudentDetails(input.Student!);
             var day = Rules.Today(info.TimeZone);
             Rules.Require(details.Birth is null || details.Birth <= day, "تاريخ الميلاد في المستقبل.");
             var parts = RequiredBaseline(details);
@@ -182,7 +198,7 @@ public static class People
                     Rules.Require(data.Audit.Any(entry => entry.Action == "student.register" && entry.By == actor.Id &&
                         entry.Target == id.ToString() && entry.Reason == input.Group.ToString()) &&
                         data.Enrollments.Any(entry => entry.Student == id && entry.Group == input.Group && entry.Active(day)) &&
-                        previous.Name == name && previous.Birth == details.Birth && previous.Contact == (details.Contact?.Trim() ?? "") &&
+                        previous.Name == details.Name && previous.Birth == details.Birth && previous.Contact == details.Contact &&
                         previous.ArchivedOn is null && previous.EstimatedJuz == details.EstimatedJuz &&
                         previous.BaselineJuz?.SequenceEqual(parts) == true,
                         "هذا الطالب مسجّل بالفعل.", 409);
@@ -330,7 +346,8 @@ public static class People
         input.Actor.Admin();
         if (data.Imports.TryGetValue(input.Batch, out var ids)) return ids;
         Rules.Require(input.Rows.Length is > 0 and <= 500, "اختر من ١ إلى ٥٠٠ صف.");
-        var numbers = input.Rows.Select(x => string.IsNullOrWhiteSpace(x.Number) ? null : Rules.Required(x.Number, 40)).ToArray();
+        var rows = input.Rows.Select((row, index) => ValidateStudentDetails(row, $"الصف {index + 1} — ")).ToArray();
+        var numbers = rows.Select(x => string.IsNullOrWhiteSpace(x.Number) ? null : Rules.Required(x.Number, 40)).ToArray();
         var known = data.Students.Select(x => x.Number).ToHashSet(StringComparer.Ordinal);
         foreach (var number in numbers.OfType<string>())
         {
@@ -338,10 +355,10 @@ public static class People
             data.LastStudentNumber = Math.Max(CurrentNumber(data), NumericNumber(number));
         }
         var results = new List<Guid>();
-        foreach (var (row, supplied) in input.Rows.Zip(numbers))
+        foreach (var (row, supplied) in rows.Zip(numbers))
         {
             var number = supplied ?? AllocateNumber(data);
-            var student = new Student(Guid.NewGuid(), number, Rules.Required(row.Name), row.Birth, row.Contact ?? "", [], null);
+            var student = new Student(Guid.NewGuid(), number, row.Name, row.Birth, row.Contact ?? "", [], null);
             data.Students.Add(student);
             results.Add(student.Id);
         }
@@ -396,6 +413,23 @@ public static class People
     private static bool CanRegisterStudent(Actor actor, Group? group, DateOnly day) =>
         group is not null && group.Active(day) && (actor.Admin || (actor.Teacher && group.Teacher == actor.Id));
 
+    private static StudentInput ValidateStudentDetails(StudentInput input, string prefix = "")
+    {
+        var name = input.Name?.Trim() ?? "";
+        Rules.Require(name.Length <= 150 && Regex.Matches(name, @"\p{L}").Count >= 2 &&
+            Regex.IsMatch(name, @"\A[\p{L}\p{M}\p{Zs}'’\-]+\z"), prefix + "أدخل اسم طالب من حرفين على الأقل، دون أرقام.");
+        var contact = input.Contact?.Trim() ?? "";
+        if (contact.Length > 0)
+        {
+            Rules.Require(contact.Length <= 40, prefix + "أدخل رقم هاتف ولي الأمر من ٨ إلى ١٥ رقمًا.");
+            contact = Regex.Replace(contact, @"[٠-٩۰-۹]", digit => ((char)('0' + (digit.Value[0] & 15))).ToString());
+            contact = Regex.Replace(contact, @"[\p{Zs}().\-]", "");
+            Rules.Require(Regex.IsMatch(contact, @"\A(?:[0-9]{8,15}|\+[1-9][0-9]{7,14})\z"),
+                prefix + "أدخل رقم هاتف ولي الأمر من ٨ إلى ١٥ رقمًا، مع رمز الدولة إن لزم.");
+        }
+        return input with { Name = name, Contact = contact };
+    }
+
     private static int[] RequiredBaseline(StudentInput input)
     {
         Rules.Require(input.EstimatedJuz is >= 0 and <= 30, "أدخل عدد الأجزاء المحفوظة من ٠ إلى ٣٠.");
@@ -414,8 +448,8 @@ public static class People
             progress.Add(existing.Baseline);
             prior = Catalog.Mushaf.PartialSpans(existing.Baseline, progress.CompletedJuz());
         }
-        return new(id, existing?.Number ?? AllocateNumber(data), Rules.Required(input.Name), input.Birth,
-            input.Contact?.Trim() ?? "", prior.Concat(Catalog.Mushaf.InJuz(parts)).ToArray(), null,
+        return new(id, existing?.Number ?? AllocateNumber(data), input.Name, input.Birth,
+            input.Contact ?? "", prior.Concat(Catalog.Mushaf.InJuz(parts)).ToArray(), null,
             input.EstimatedJuz, parts, prior.Length == 0 ? null : prior);
     }
 

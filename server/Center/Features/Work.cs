@@ -7,20 +7,27 @@ namespace Center.Features;
 
 public static class Work
 {
+    public static Guid? TaskUnit(PeopleData people, TaskItem task, DateOnly day) =>
+        task.Unit ?? (task.Group is Guid group ? people.GroupAt(group, day)?.Unit : null);
+
+    public static bool CanSeeTask(Actor actor, PeopleData people, TaskItem task, DateOnly day) =>
+        actor.Admin || task.Teacher == actor.Id || (actor.Manager && people.InScope(TaskUnit(people, task, day), actor.Units, day));
+
     public static void Map(WebApplication app)
     {
         var g = app.MapGroup("/api/centers/{center:guid}/work");
         StaffDuties.Map(g);
         g.MapGet("", async (Guid center, State store, HttpContext http) =>
         {
-            var (actor, _) = await Identity.Context(store, http, center);
+            var (actor, info) = await Identity.Context(store, http, center);
             var data = await store.Read<WorkData>(Module.Work, center);
             var people = await store.Read<PeopleData>(Module.People, center);
             var education = await store.Read<EducationData>(Module.Education, center);
+            var today = Rules.Today(info.TimeZone);
             return new
             {
                 checkIns = data.CheckIns.Where(x => actor.Admin || x.Teacher == actor.Id || (actor.Manager && education.Meetings.Any(m => m.Id == x.Meeting && Education.VisibleMeeting(actor, people, m)))),
-                tasks = data.Tasks.Where(x => actor.Admin || x.Teacher == actor.Id || (actor.Manager && people.Groups.Any(y => y.Id == x.Group && people.InScope(y.Unit, actor.Units))))
+                tasks = data.Tasks.Where(x => CanSeeTask(actor, people, x, today))
             };
         });
         g.MapPost("/checkins/{meeting:guid}/options", async (Guid center, Guid meeting, DateOnly? date, bool? android, State store, HttpContext http, IFido2 fido) =>
@@ -84,21 +91,49 @@ public static class Work
         });
         g.MapPost("/tasks", async (Guid center, TaskInput input, State store, HttpContext http) =>
         {
-            var (actor, _) = await Identity.Context(store, http, center);
+            var (actor, info) = await Identity.Context(store, http, center);
             actor.Admin();
             var staff = await Identity.Staff(store, center);
             var people = await store.Read<PeopleData>(Module.People, center);
             var education = await store.Read<EducationData>(Module.Education, center);
-            Rules.Require(staff.Any(x => x.Id == input.Teacher && x.Active && x.Roles.Contains("teacher")) &&
-                (input.Group is null || people.Groups.Any(x => x.Id == input.Group)) &&
-                (input.Course is null || education.Courses.Any(x => x.Id == input.Course)), "اختر معلّمًا ونطاقًا صحيحين.");
-            return await store.Change<WorkData, TaskItem>(Module.Work, center, data =>
+            var individual = input.Teacher.HasValue;
+            Rules.Require((individual ? 1 : 0) + (input.AllTeachers ? 1 : 0) + (input.Unit.HasValue ? 1 : 0) == 1,
+                "اختر معلّمًا أو جميع المعلّمين أو وحدة واحدة.");
+            Rules.Require((input.Group is null || (individual && people.Groups.Any(x => x.Id == input.Group))) &&
+                (input.Course is null || education.Courses.Any(x => x.Id == input.Course)), "اختر شعبة أو دورة متاحة.");
+            var today = Rules.Today(info.TimeZone);
+            var teachers = staff.Where(x => x.Active && x.Roles.Contains("teacher")).Select(x => x.Id).ToHashSet();
+            if (individual) teachers.IntersectWith([input.Teacher!.Value]);
+            if (input.Unit is Guid unit)
             {
-                var item = new TaskItem(Guid.NewGuid(), input.Teacher, Rules.Required(input.Title), Rules.Required(input.Detail, 4000), input.Due, input.Group, input.Course, "open", null);
-                data.Tasks.Add(item);
-                data.Audit.Log(actor, "task.create", item.Id);
-                return item;
+                Rules.Require(people.Units.Any(x => x.Id == unit && x.Active), "اختر وحدة نشطة داخل المركز.");
+                teachers.IntersectWith(people.Groups.Select(x => people.GroupAt(x.Id, today)).OfType<Group>()
+                    .Where(x => x.Active(today) && people.InScope(x.Unit, [unit], today)).Select(x => x.Teacher));
+            }
+            var title = Rules.Required(input.Title);
+            var detail = Rules.Required(input.Detail, 4000);
+            var items = await store.Change<WorkData, TaskItem[]>(Module.Work, center, data =>
+            {
+                if (input.RequestId is Guid requestId)
+                {
+                    var previous = data.Tasks.Where(x => x.RequestId == requestId).ToArray();
+                    if (previous.Length > 0)
+                    {
+                        var first = previous[0];
+                        Rules.Require((!individual || first.Teacher == input.Teacher) && first.AllTeachers == input.AllTeachers &&
+                            first.Unit == input.Unit && first.Group == input.Group && first.Course == input.Course &&
+                            first.Due == input.Due && first.Title == title && first.Detail == detail, "معرّف الطلب مرتبط بتكليف آخر.", 409);
+                        return previous;
+                    }
+                }
+                Rules.Require(teachers.Count > 0, "لا يوجد معلّمون نشطون ضمن النطاق المحدد.");
+                var assignments = teachers.Select(teacher => new TaskItem(Guid.NewGuid(), teacher, title, detail, input.Due,
+                    input.Group, input.Course, "open", null, input.Unit, input.AllTeachers, input.RequestId)).ToArray();
+                data.Tasks.AddRange(assignments);
+                foreach (var item in assignments) data.Audit.Log(actor, "task.create", item.Id);
+                return assignments;
             });
+            return individual ? Results.Ok(items[0]) : Results.Ok(new { count = items.Length });
         });
         g.MapPut("/tasks/{id:guid}", async (Guid center, Guid id, TaskAction input, State store, HttpContext http) =>
         {
@@ -185,6 +220,7 @@ public static class Work
     internal record CheckInput(Guid Id, AuthenticatorAssertionRawResponse? Response, double Latitude, double Longitude, double Accuracy, DateTimeOffset Captured,
         AndroidAttendance.Assertion? Android = null);
     public record CheckReview(Guid Teacher, string State, string Reason);
-    public record TaskInput(Guid Teacher, string Title, string Detail, DateOnly Due, Guid? Group, Guid? Course);
+    public record TaskInput(Guid? Teacher, string Title, string Detail, DateOnly Due, Guid? Group, Guid? Course,
+        Guid? Unit = null, bool AllTeachers = false, Guid? RequestId = null);
     public record TaskAction(string State, string? Reply);
 }
