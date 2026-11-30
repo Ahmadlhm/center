@@ -257,7 +257,7 @@ try {
   assert.match(await createStudent.getByRole("combobox", { name: "الشعبة", exact: true }).innerText(), new RegExp(own.name));
   const uiStudent = marker + " من صفحة الشعبة";
   await createStudent.getByLabel("اسم الطالب", { exact: true }).fill(uiStudent);
-  await createStudent.getByLabel("رصيد الحفظ التقديري (عدد الأجزاء)", { exact: true }).fill("1");
+  await createStudent.locator('input[name="estimatedJuz"]').fill("1");
   await createStudent.getByRole("button", { name: "حفظ", exact: true }).click();
   await createStudent.getByText("حدّد الأجزاء المحفوظة بحيث يطابق عددها رصيد الحفظ.", { exact: true }).waitFor();
   await createStudent.getByRole("checkbox", { name: juzStart.name, exact: true }).check();
