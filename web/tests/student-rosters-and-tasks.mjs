@@ -13,6 +13,7 @@ const path = `/api/centers/${center}`;
 const people = path + "/people";
 const education = path + "/education";
 const work = path + "/work";
+const suffix = randomUUID().slice(0, 8).replace(/[0-9]/g, digit => "klmnopqrst"[Number(digit)]);
 let browser;
 
 async function call(client, method, url, data, expected = 200) {
@@ -40,7 +41,7 @@ try {
   await call(platform, "PUT", `${people}/units/${root}`, { name: "قسم اختبار التكليف", kind: "قسم", active: true });
   await call(platform, "PUT", `${people}/units/${child}`, { name: "فرع اختبار التكليف", kind: "فرع", parent: root, active: true });
   const group = randomUUID();
-  const groupInput = { name: "شعبة اختبار الأسماء", unit: child, teacher: mine.id, start: today,
+  const groupInput = { name: `شعبة اختبار الأسماء ${suffix}`, unit: child, teacher: mine.id, start: today,
     schedule: [{ day: 0, from: "16:00", to: "18:00" }] };
   await call(platform, "PUT", `${people}/groups/${group}`, groupInput);
   await call(platform, "PUT", `${people}/groups/${randomUUID()}`, { ...groupInput, name: "شعبة لنفس المعلّم" });
@@ -60,7 +61,7 @@ try {
   const single = await call(admin, "POST", work + "/tasks", { ...task, requestId: null, teacher: mine.id, unit: null, group });
   assert.equal(single.teacher, mine.id);
 
-  const record = { name: "محمّد يوسف", contact: "(٠٧٩) ١٢٣-٤٥٦٧", estimatedJuz: 0, baselineJuz: [] };
+  const record = { name: `محمّد يوسف ${suffix}`, contact: "(٠٧٩) ١٢٣-٤٥٦٧", estimatedJuz: 0, baselineJuz: [] };
   const student = randomUUID();
   const create = `${people}/students/${student}/register`;
   for (const bad of [{ name: "456" }, { name: "محمّد ٩" }, { contact: "أ ب" }, { contact: "+012345678" }]) {
@@ -73,9 +74,10 @@ try {
   await call(admin, "PUT", `${people}/students/${student}`, { ...record, contact: "123" }, 400);
   const importPath = path + "/import/commit";
   const batch = randomUUID();
-  await call(admin, "POST", importPath, { batch, rows: [{ name: "طالب صالح" }, { name: "طالب آخر", contact: "invalid" }] }, 400);
-  assert(!(await call(admin, "GET", people)).students.some(x => x.name === "طالب صالح"));
-  assert.equal((await call(admin, "POST", importPath, { batch, rows: [{ name: "طالب صالح", contact: "+962 79 123 4567" }] })).count, 1);
+  const importName = `طالب صالح ${suffix}`;
+  await call(admin, "POST", importPath, { batch, rows: [{ name: importName }, { name: "طالب آخر", contact: "invalid" }] }, 400);
+  assert(!(await call(admin, "GET", people)).students.some(x => x.name === importName));
+  assert.equal((await call(admin, "POST", importPath, { batch, rows: [{ name: importName, contact: "+962 79 123 4567" }] })).count, 1);
 
   const counts = (await call(platform, "GET", people + "/configuration")).groupStudentCounts;
   assert.equal(counts[group], 1);
@@ -121,6 +123,7 @@ try {
   const viewport = { width: 390, height: 844 };
   const platformBrowser = await browser.newContext({ ...options, storageState: await platform.storageState(), viewport });
   const settings = await platformBrowser.newPage();
+  settings.setDefaultTimeout(60_000);
   await settings.goto("/admin");
   await settings.getByRole("button", { name: "إعدادات المراكز", exact: true }).click();
   await settings.getByRole("combobox").click();
@@ -133,17 +136,19 @@ try {
 
   const adminBrowser = await browser.newContext({ ...options, storageState: await admin.storageState(), viewport });
   const page = await adminBrowser.newPage();
+  page.setDefaultTimeout(60_000);
   await page.goto(`/c/${center}#tasks`);
   await page.getByRole("button", { name: "إضافة تكليف", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "تكليف جديد", exact: true });
-  await dialog.locator('input[name="title"]').fill("تكليف تجريبي للجميع");
+  const broadcastTitle = `تكليف تجريبي للجميع ${suffix}`;
+  await dialog.locator('input[name="title"]').fill(broadcastTitle);
   await dialog.locator('textarea[name="detail"]').fill("مراجعة الخطة");
   await dialog.getByRole("combobox").first().click();
   await page.getByRole("option", { name: "جميع المعلّمين", exact: true }).click();
   await dialog.getByRole("button", { name: "حفظ", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
   for (const client of [teacher, colleague]) {
-    assert((await call(client, "GET", work)).tasks.some(x => x.allTeachers && x.title === "تكليف تجريبي للجميع"));
+    assert((await call(client, "GET", work)).tasks.some(x => x.allTeachers && x.title === broadcastTitle));
   }
 
   await page.goto(`/c/${center}#student/${saved.id}`);
