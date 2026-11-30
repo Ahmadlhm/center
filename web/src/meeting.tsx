@@ -48,6 +48,7 @@ type MeetingData = {
   meeting: Meeting;
   students: { id: string; name: string; number: string }[];
   types: MeetingType[];
+  minimumRecitationPages?: number;
   attendanceWindow: { from: string; to: string } | null;
 };
 export function MeetingDetail({ c, id }: { c: Context; id: string }) {
@@ -92,6 +93,7 @@ export function MeetingDetail({ c, id }: { c: Context; id: string }) {
   const canTeach = can && (admin(c) || m.lessonBy === c.user.id);
   const type = data.types.find((t) => t.key === m.kind);
   const withMemorization = type?.practice ?? false;
+  const minimumPages = m.minimumRecitationPages ?? data.minimumRecitationPages ?? 0;
   const canPractice =
     withMemorization && can && (admin(c) || m.practiceBy === c.user.id);
   const linkedCourse = c.education.courses.find((x) => x.id === m.course);
@@ -323,7 +325,9 @@ export function MeetingDetail({ c, id }: { c: Context; id: string }) {
           title="كشف الطلاب"
           desc={
             withMemorization
-              ? "حالة الحضور ومتابعة التسميع لكل طالب."
+              ? minimumPages > 0
+                ? `الحد الأدنى للتسميع ${fmt(minimumPages)} صفحة كاملة متقنة من الحفظ أو المراجعة.`
+                : "حالة الحضور ومتابعة التسميع لكل طالب."
               : "حالة الحضور لكل طالب."
           }
         >

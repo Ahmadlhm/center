@@ -183,6 +183,12 @@ export function Setup({
                 مهلة الرصد <b>{fmt(c.people.rule.closeHours)} ساعة</b>
               </span>
               <span>
+                الغياب الشهري دون عذر <b>{c.people.rule.monthlyAbsenceLimit ?? "بلا حد"}</b>
+              </span>
+              <span>
+                الحضور دون تسميع كافٍ شهريًا <b>{c.people.rule.monthlyUnpreparedLimit ?? "بلا حد"}</b>
+              </span>
+              <span>
                 نطاق الدوام{" "}
                 <b>
                   {c.people.rule.latitude === null
@@ -204,6 +210,8 @@ export function Setup({
                   "الحد الأقصى للشعب",
                   "مهلة الرصد",
                   "يدخل الغياب بعذر",
+                  "سقف أيام الغياب",
+                  "سقف أيام دون تسميع كافٍ",
                   "نافذة الإثبات بعد بداية الدوام",
                   "",
                 ]}
@@ -224,6 +232,8 @@ export function Setup({
                     <td>{r.groupLimit}</td>
                     <td>{r.closeHours} ساعة</td>
                     <td>{r.countExcused ? "نعم" : "لا"}</td>
+                    <td>{r.monthlyAbsenceLimit ?? "بلا حد"}</td>
+                    <td>{r.monthlyUnpreparedLimit ?? "بلا حد"}</td>
                     <td>{fmt(r.lateMinutes)} دقيقة</td>
                     <td>
                       <div className="actions">
@@ -562,6 +572,8 @@ function RuleForm({
           groupLimit: num(form, "groupLimit"),
           countExcused: form.has("countExcused"),
           closeHours: num(form, "closeHours"),
+          monthlyAbsenceLimit: val(form, "monthlyAbsenceLimit") === "" ? null : num(form, "monthlyAbsenceLimit"),
+          monthlyUnpreparedLimit: val(form, "monthlyUnpreparedLimit") === "" ? null : num(form, "monthlyUnpreparedLimit"),
           openMinutes: num(form, "openMinutes"),
           lateMinutes: num(form, "lateMinutes"),
           latitude: lat ? Number(lat) : null,
@@ -615,6 +627,14 @@ function RuleForm({
             max="720"
             defaultValue={rule.closeHours}
           />
+        </Field>
+        <Field label="أيام الغياب دون عذر المسموحة شهريًا">
+          <input name="monthlyAbsenceLimit" type="number" min="0" max="31" step="1"
+            defaultValue={rule.monthlyAbsenceLimit ?? ""} placeholder="بلا حد" />
+        </Field>
+        <Field label="أيام الحضور دون تسميع كافٍ المسموحة شهريًا">
+          <input name="monthlyUnpreparedLimit" type="number" min="0" max="31" step="1"
+            defaultValue={rule.monthlyUnpreparedLimit ?? ""} placeholder="بلا حد" />
         </Field>
         <Field label="نافذة الإثبات قبل الموعد بالدقائق">
           <input

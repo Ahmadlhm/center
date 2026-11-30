@@ -56,7 +56,8 @@ public record Student(Guid Id, string Number, string Name, DateOnly? Birth, stri
     int? EstimatedJuz = null, int[]? BaselineJuz = null, VerseSpan[]? LegacyBaseline = null, DateOnly? ArchivedOn = null);
 public record Enrollment(Guid Student, Guid Group, DateOnly Start, DateOnly? End);
 public record Rule(DateOnly Effective, int GroupLimit, bool CountExcused, int CloseHours, int OpenMinutes, int LateMinutes,
-    double? Latitude, double? Longitude, int Radius, int Accuracy, Guid Version = default, bool AllowAttendanceReview = true, DateOnly? RetiredOn = null);
+    double? Latitude, double? Longitude, int Radius, int Accuracy, Guid Version = default, bool AllowAttendanceReview = true, DateOnly? RetiredOn = null,
+    int? MonthlyAbsenceLimit = null, int? MonthlyUnpreparedLimit = null);
 public record Policy(string Text, DateOnly Effective);
 public sealed class PeopleData
 {
@@ -66,6 +67,7 @@ public sealed class PeopleData
     public List<Period> Periods { get; init; } = [];
     public List<Group> Groups { get; init; } = [];
     public List<GroupHistory> GroupHistory { get; init; } = [];
+    public Dictionary<Guid, int> GroupRecitationMinimums { get; init; } = [];
     public List<Student> Students { get; init; } = [];
     public long? LastStudentNumber { get; set; }
     public List<Enrollment> Enrollments { get; init; } = [];
@@ -80,7 +82,7 @@ public record Mark(Guid Student, string? Status, string? Practice, Reading[] Rea
 public record Meeting(Guid Id, Guid? Group, Guid? Course, DateOnly Date, TimeOnly From, TimeOnly To, string Kind, string State,
     Guid AttendanceBy, Guid LessonBy, Guid PracticeBy, Guid[] Teachers, Guid[] Roster, string Lesson, Mark[] Marks, int Version, Guid? Unit,
     Guid? LessonCourse = null, Guid? Replaces = null, Guid RuleVersion = default, MeetingType? TypeSnapshot = null,
-    DateOnly? ScheduledGroupDay = null);
+    DateOnly? ScheduledGroupDay = null, int? MinimumRecitationPages = null);
 public record Course(Guid Id, string Name, string Type, string? Level, Guid Owner, Guid[] Teachers, Guid[] Groups, Guid[] Students,
     string Status, Guid? Commission, string Criterion = "manual", CourseCurriculum? Curriculum = null);
 public record CourseTeacherRequest(Guid Id, Guid Course, Guid RequestedBy, Guid[] Teachers, DateTimeOffset SubmittedAt);

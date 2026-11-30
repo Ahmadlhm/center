@@ -55,6 +55,8 @@ export type Rule = {
   radius: number;
   accuracy: number;
   allowAttendanceReview: boolean;
+  monthlyAbsenceLimit?: number | null;
+  monthlyUnpreparedLimit?: number | null;
 };
 export function latestRulesByDate(rules: Rule[], day?: string) {
   return [...new Map(rules.filter((rule) => !rule.retiredOn || (day && day < rule.retiredOn))
@@ -65,6 +67,7 @@ export type People = {
   unitKinds?: string[] | null;
   units: Unit[];
   groups: Group[];
+  groupRecitationMinimums?: Record<Key, number>;
   students: Student[];
   archivedStudents?: Pick<Student, "id" | "name">[];
   enrollments: Enrollment[];
@@ -104,6 +107,7 @@ export type Meeting = {
   lessonCourse: Key | null;
   replaces: Key | null;
   scheduledGroupDay?: string | null;
+  minimumRecitationPages?: number | null;
 };
 export type MeetingType = {
   key: string;

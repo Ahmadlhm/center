@@ -34,6 +34,7 @@ public sealed class MushafLayout
     }
 
     public IEnumerable<VerseSpan> InJuz(IEnumerable<int> parts) => parts.SelectMany(part => juzSpans[part]);
+    public int PageCount => pageLengths.Length;
 
     public VerseSpan[] PartialSpans(IEnumerable<VerseSpan> baseline, IEnumerable<int> completeParts)
     {

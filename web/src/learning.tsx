@@ -442,12 +442,16 @@ export function GroupDetail({ c, id }: { c: Context; id: string }) {
   const [tab, setTab] = useState("students");
   const [edit, setEdit] = useState(false);
   const [addStudent, setAddStudent] = useState(false);
+  const [editMinimum, setEditMinimum] = useState(false);
   const [schedule, setSchedule] = useState<Meeting | null>(null);
   const [newMeeting, setNewMeeting] = useState(false);
   const [day, setDay] = useState(c.people.today);
   const [range, setRange] = useState("30");
   const group = c.people.groups.find((g) => g.id === id);
   if (!group) return <Empty title="الشعبة غير متاحة" />;
+  const minimumPages = c.people.groupRecitationMinimums?.[id] ?? 0;
+  const canSetMinimum = group.teacher === c.user.id && c.center.roles.includes("teacher") &&
+    group.start <= c.people.today && (!group.end || c.people.today < group.end);
   const students = c.people.students.filter((x) =>
     c.people.enrollments.some(
       (e) => e.student === x.id && e.group === id && active(e, c.people.today),
@@ -521,6 +525,12 @@ export function GroupDetail({ c, id }: { c: Context; id: string }) {
           )}
           icon={<BookOpen size={20} />}
         />
+      </div>
+      <div className="card">
+        <CardHead title="الحد الأدنى للتسميع في الحصة"
+          desc={minimumPages ? `${fmt(minimumPages)} صفحة كاملة متقنة من الحفظ أو المراجعة` : "غير محدد"}>
+          {canSetMinimum && <Button kind="outline" onClick={() => setEditMinimum(true)}>ضبط الحد الأدنى</Button>}
+        </CardHead>
       </div>
       <div className="card">
         <CardHead title="دوام الشعبة">
@@ -664,6 +674,18 @@ export function GroupDetail({ c, id }: { c: Context; id: string }) {
         <Documents c={c} group={id} canUpload={editGroup(c, group)} />
       )}
       {edit && <GroupForm c={c} group={group} close={() => setEdit(false)} />}
+      {editMinimum && (
+        <Dialog title="ضبط الحد الأدنى للتسميع" close={() => setEditMinimum(false)} submit={async (form) => {
+          await api(f(c, "/people/groups/" + id + "/recitation-minimum"), "PUT", { pages: Number(val(form, "pages")) });
+          await c.refresh();
+          c.notify("حُفظ الحد الأدنى للتسميع");
+        }}>
+          <Field label="عدد الصفحات الكاملة للحفظ أو المراجعة">
+            <input type="number" name="pages" min="0" max={c.catalog.pages.length} step="1" defaultValue={minimumPages} required />
+          </Field>
+          <p>أدخل 0 لإلغاء الحد الأدنى. يُطبّق الإعداد عند اعتماد كشف الحصة.</p>
+        </Dialog>
+      )}
       {addStudent && <StudentForm c={c} preferredGroup={group.id} fromGroup close={() => setAddStudent(false)} />}
       {newMeeting && (
         <MeetingForm
