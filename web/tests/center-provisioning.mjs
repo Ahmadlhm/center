@@ -247,7 +247,7 @@ try {
   const rulesPath = local + "/people/rules";
   const baseline = await call(director, "GET", settings);
   const student = randomUUID();
-  await call(director, "PUT", local + "/people/students/" + student, { name: "طالب اختبار", baseline: [] });
+  await call(director, "PUT", local + "/people/students/" + student, { name: "طالب اختبار", estimatedJuz: 0, baselineJuz: [] });
   const course = randomUUID();
   const coursePath = local + "/education/courses/" + course;
   const teacherId = teacherSession.id;

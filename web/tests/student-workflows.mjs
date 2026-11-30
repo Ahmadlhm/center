@@ -47,29 +47,27 @@ try {
   const second = randomUUID();
   const firstPath = peoplePath + "/students/" + first;
   const secondPath = peoplePath + "/students/" + second;
-  const baseline = [{ surah: 1, from: 1, to: 6 }];
+  const noJuz = { estimatedJuz: 0, baselineJuz: [] };
   const marker = "اختبار-طالب-" + first.slice(0, 6);
   await call(teacher, "PUT", firstPath, { name: marker }, 403);
   await call(
     admin,
     "PUT",
     firstPath,
-    { name: marker, birth: "2100-01-01" },
+    { name: marker, birth: "2100-01-01", ...noJuz },
     400,
   );
   const juzStart = catalog.juz.at(-1);
-  const fullJuz = catalog.surahs
-    .filter((surah) => surah.number >= juzStart.surah)
-    .map((surah) => ({
-      surah: surah.number,
-      from: surah.number === juzStart.surah ? juzStart.ayah : 1,
-      to: surah.verses,
-    }));
+  for (const input of [{}, { estimatedJuz: 2, baselineJuz: [30] },
+    { estimatedJuz: 2, baselineJuz: [30, 30] }, { estimatedJuz: 1, baselineJuz: [31] }]) {
+    await call(admin, "PUT", firstPath, { name: marker, ...input }, 400);
+  }
   const [firstResult, secondResult] = await Promise.all([
-    call(admin, "PUT", firstPath, { name: marker, baseline }),
+    call(admin, "PUT", firstPath, { name: marker, ...noJuz }),
     call(admin, "PUT", secondPath, {
       name: marker + " كامل",
-      baseline: fullJuz,
+      estimatedJuz: 1,
+      baselineJuz: [juzStart.number],
     }),
   ]);
   assert.deepEqual(
@@ -81,7 +79,7 @@ try {
       await call(admin, "PUT", firstPath, {
         name: marker,
         number: "manual",
-        baseline,
+        ...noJuz,
       })
     ).number,
     firstResult.number,
@@ -139,7 +137,7 @@ try {
     note: null,
   };
   for (const [index, readings] of [
-    [{ span: { surah: 1, from: 6, to: 7 }, kind: "new", result: "passed" }],
+    [{ span: { surah: 1, from: 1, to: 7 }, kind: "new", result: "passed" }],
     [{ span: { surah: 1, from: 1, to: 7 }, kind: "new", result: "passed" }],
   ].entries()) {
     const meeting = await call(admin, "POST", education + "/meetings", {
@@ -229,7 +227,7 @@ try {
   assert(own && other);
   const teacherStudentId = randomUUID();
   const register = peoplePath + "/students/" + teacherStudentId + "/register";
-  const registration = { group: own.id, student: { name: marker + " من المعلم", baseline } };
+  const registration = { group: own.id, student: { name: marker + " من المعلم", ...noJuz } };
   await call(teacher, "POST", register, { ...registration, group: other.id }, 403);
   await call(teacher, "POST", register, { ...registration, student: { name: marker, birth: "2100-01-01" } }, 400);
   const registered = await call(teacher, "POST", register, registration);
@@ -259,13 +257,40 @@ try {
   assert.match(await createStudent.getByRole("combobox", { name: "الشعبة", exact: true }).innerText(), new RegExp(own.name));
   const uiStudent = marker + " من صفحة الشعبة";
   await createStudent.getByLabel("اسم الطالب", { exact: true }).fill(uiStudent);
+  await createStudent.getByLabel("رصيد الحفظ التقديري (عدد الأجزاء)", { exact: true }).fill("1");
+  await createStudent.getByRole("button", { name: "حفظ", exact: true }).click();
+  await createStudent.getByText("حدّد الأجزاء المحفوظة بحيث يطابق عددها رصيد الحفظ.", { exact: true }).waitFor();
+  await createStudent.getByRole("checkbox", { name: juzStart.name, exact: true }).check();
   await createStudent.getByRole("button", { name: "حفظ", exact: true }).click();
   await teacherPage.getByRole("heading", { name: uiStudent, exact: true }).waitFor();
   const added = await call(teacher, "GET", peoplePath);
   const addedStudent = added.students.find(student => student.name === uiStudent);
   assert(added.enrollments.some(row => row.student === addedStudent.id && row.group === own.id));
+  assert.deepEqual(addedStudent.baselineJuz, [juzStart.number]);
+
+  const legacy = people.students.find(student => student.estimatedJuz == null && student.baseline.some(span => span.surah === 114));
+  if (legacy) {
+    const legacyPath = peoplePath + "/students/" + legacy.id;
+    const upgraded = await call(admin, "PUT", legacyPath, { ...legacy, ...noJuz });
+    assert.deepEqual(upgraded.baseline, legacy.baseline);
+    assert.deepEqual(upgraded.legacyBaseline, legacy.baseline);
+  }
+  await call(teacher, "DELETE", peoplePath + "/students/" + addedStudent.id, undefined, 403);
+  await page.goto("/#student/" + first);
+  await page.getByRole("button", { name: "حذف الطالب", exact: true }).click();
+  const deletion = page.getByRole("dialog", { name: "حذف الطالب", exact: true });
+  await deletion.getByRole("button", { name: "حذف الطالب", exact: true }).click();
+  await deletion.waitFor({ state: "hidden" });
+  const atEnd = await call(admin, "GET", peoplePath);
+  assert(!atEnd.students.some(student => student.id === first));
+  assert(atEnd.enrollments.filter(row => row.student === first).every(row => row.end <= people.today));
+  assert.equal((await read(first)).student.archivedOn, people.today);
+  assert.equal((await read(first)).memorized.pages, 1);
+  await call(admin, "DELETE", firstPath, undefined, 204);
+  await call(admin, "PUT", firstPath, { name: marker, ...noJuz }, 409);
+  assert.equal((await call(admin, "GET", sequence)).number, String(next + 54n));
   console.log(
-    "PASS: student numbering, import retry, enrollment transfer, memorization reports, file cancellation, and teacher registration scope.",
+    "PASS: student numbering, required memorization details, legacy credit, enrollment, reports, teacher scope, and student archival.",
   );
 } finally {
   await browser?.close();

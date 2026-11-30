@@ -31,11 +31,13 @@ public static class Courses
             var platform = await Catalog.Read(store);
             var staff = await Identity.Staff(store, center);
             Rules.Require(input.Type is "private" or "central" or "recitation" && input.Status is "active" or "closed", "اختر نوع الدورة وحالتها.");
-            Rules.Require(input.Groups.All(x => people.Groups.Any(y => y.Id == x)) && input.Students.All(x => people.Students.Any(y => y.Id == x)), "راجع شعب الدورة وطلابها.");
+            Rules.Require(input.Groups.All(x => people.Groups.Any(y => y.Id == x)), "راجع شعب الدورة.");
             return await store.Change<EducationData, Course>(Module.Education, center, data =>
             {
                 var catalog = Catalog.ForCenter(data, platform);
                 var existing = data.Courses.Find(x => x.Id == id);
+                Rules.Require(input.Students.All(student => existing?.Students.Contains(student) == true ||
+                    people.Students.Any(x => x.Id == student && x.ArchivedOn is null)), "اختر طلابًا نشطين للدورة.");
                 var commission = data.Commissions.Find(x => x.Id == input.Commission);
                 var owner = existing?.Owner ?? (actor.Admin ? input.Teachers.FirstOrDefault() : actor.Id);
                 Rules.Require(actor.Admin || (actor.Teacher && owner == actor.Id), "ليس لديك صلاحية تعديل الدورة.", 403);
@@ -258,6 +260,7 @@ public static class Courses
                 Rules.Require(contest.Multiple || !data.Entries.Any(x => x.Competition == id && x.Student == student.Id && x.Category != category.Id), "يسمح للطالب بفئة واحدة.");
                 Rules.Require(input.Score is null or >= 0 and <= 100 && input.Rank is null or >= 1, "الدرجة أو المركز غير صحيح.");
                 var existing = data.Entries.Find(x => x.Competition == id && x.Category == category.Id && x.Student == student.Id);
+                Rules.Require(student.ArchivedOn is null || existing is not null, "الطالب مؤرشف.", 409);
                 if (!actor.Admin && existing != null) return existing;
                 var row = new ContestEntry(id, category.Id, student.Id, input.Score, input.Rank);
                 data.Entries.Upsert(x => x.Competition == id && x.Category == category.Id && x.Student == student.Id, row);

@@ -52,7 +52,8 @@ public record Group(Guid Id, string Name, Guid? Unit, Guid Teacher, Guid? Period
     DayOfWeek[] Days, TimeOnly From, TimeOnly To, GroupSlot[]? Schedule = null);
 public record GroupSlot(DayOfWeek Day, TimeOnly From, TimeOnly To);
 public record GroupHistory(Group Group, DateOnly Effective);
-public record Student(Guid Id, string Number, string Name, DateOnly? Birth, string Contact, VerseSpan[] Baseline, string? Estimated);
+public record Student(Guid Id, string Number, string Name, DateOnly? Birth, string Contact, VerseSpan[] Baseline, string? Estimated,
+    int? EstimatedJuz = null, int[]? BaselineJuz = null, VerseSpan[]? LegacyBaseline = null, DateOnly? ArchivedOn = null);
 public record Enrollment(Guid Student, Guid Group, DateOnly Start, DateOnly? End);
 public record Rule(DateOnly Effective, int GroupLimit, bool CountExcused, int CloseHours, int OpenMinutes, int LateMinutes,
     double? Latitude, double? Longitude, int Radius, int Accuracy, Guid Version = default, bool AllowAttendanceReview = true, DateOnly? RetiredOn = null);
